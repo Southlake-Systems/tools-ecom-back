@@ -17,7 +17,7 @@ class GetProdByBrand(APIView):
 
         brand_obj = get_object_or_404(Brand,id=brand_id)
 
-        product = Product.objects.filter(brand=brand_obj).select_related("price").prefetch_related(
+        product = Product.objects.filter(brand=brand_obj, is_active=True).select_related("price").prefetch_related(
             Prefetch("images", queryset=ProductImage.objects.prefetch_related("variants"))
         )
 

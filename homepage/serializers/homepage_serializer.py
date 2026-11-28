@@ -26,7 +26,9 @@ class HomeSectionSerializer(serializers.ModelSerializer):
     def get_products(self, obj):
         count = self.context.get("count", 0)
 
-        qs = obj.sectionproduct_set.all()
+        qs = obj.sectionproduct_set.select_related("product").filter(
+            product__is_active=True
+        )
 
         if count:
             qs = qs[:count]

@@ -24,4 +24,28 @@ class IsPanelUser(BasePermission):
     """Any authenticated panel user (admin or viewer)."""
 
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated)
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and (request.user.is_staff or request.user.is_superuser)
+        )
+
+
+class IsCustomer(BasePermission):
+    """Authenticated customer account (has a CustomerProfile, is not staff)."""
+
+    message = "A customer account is required for this action."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (
+            user
+            and user.is_authenticated
+            and not user.is_staff
+            and not user.is_superuser
+        ):
+            return False
+
+        from customers.models import CustomerProfile
+
+        return CustomerProfile.objects.filter(user_id=user.pk).exists()

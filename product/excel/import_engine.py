@@ -31,7 +31,32 @@ def _clean(value):
     return value
 
 
-PRODUCT_FIELDS = {"name", "description", "model_number", "stock", "warranty"}
+PRODUCT_FIELDS = {
+    "name",
+    "description",
+    "model_number",
+    "stock",
+    "warranty",
+    "sku",
+    "hsn_code",
+    "gst_rate",
+    "price_includes_tax",
+    "weight_grams",
+    "length_cm",
+    "width_cm",
+    "height_cm",
+    "is_active",
+    "low_stock_threshold",
+}
+
+
+def _clean_bool(value, default=True):
+    value = _clean(value)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "y")
 
 
 def process_row(row, row_number: int, brand_cache: dict, columns, dry_run: bool = False) -> dict:
@@ -65,7 +90,10 @@ def process_row(row, row_number: int, brand_cache: dict, columns, dry_run: bool 
         product_data = {"brand": brand}
         for field in PRODUCT_FIELDS:
             if field in row and field != "name":
-                val = _clean(row.get(field))
+                if field in ("price_includes_tax", "is_active"):
+                    val = _clean_bool(row.get(field), default=True)
+                else:
+                    val = _clean(row.get(field))
                 if val is not None:
                     product_data[field] = val
 
@@ -128,6 +156,9 @@ def process_row(row, row_number: int, brand_cache: dict, columns, dry_run: bool 
 
         if dry_run:
             transaction.savepoint_rollback(sp)
+            # The brand may have been created inside the rolled-back savepoint.
+            # Never keep a rolled-back instance in the cache.
+            brand_cache.pop(brand_name, None)
             return {"row": row_number, "status": action, "product_id": None,
                     "name": name, "error": None}
 

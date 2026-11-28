@@ -15,7 +15,7 @@ class CategoryProductsView(APIView):
         category = get_object_or_404(Category, id=category_id)
 
         products = Product.objects.filter(
-            categories=category
+            categories=category, is_active=True
         ).select_related("price", "brand").prefetch_related(
             "specification",
             "features",

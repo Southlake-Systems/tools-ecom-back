@@ -12,6 +12,7 @@ dependencies = [
     "django-storages>=1.14.6",
     "djangorestframework>=3.17.1",
     "djangorestframework-simplejwt>=5.5.1",
+    "google-auth>=2.40.0",
     "gunicorn>=26.2.0",
     "openpyxl>=3.1.5",
     "pandas>=3.0.2",

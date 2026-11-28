@@ -73,6 +73,8 @@ INSTALLED_APPS = [
     'rest_framework',
     'storages',
     'accounts',
+    'customers',
+    'orders',
     'product',
     'brands',
     'homepage',
@@ -122,12 +124,33 @@ REST_FRAMEWORK = {
         'rest_framework_simplejwt.authentication.JWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
+    # Scoped throttles are applied to login endpoints only so storefront
+    # browsing stays unthrottled.
+    'DEFAULT_THROTTLE_RATES': {
+        'staff_login': '10/min',
+        'customer_login': '20/min',
+    },
 }
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=12),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
 }
+
+# --- Customer auth (Google Identity Services) ---
+# The frontend posts the Google ID token; the API verifies it against this
+# client id. Create the OAuth client in Google Cloud Console and keep the
+# web client id in both backend and frontend env files.
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+
+# --- Commerce ---
+ORDER_RESERVATION_MINUTES = int(os.getenv("ORDER_RESERVATION_MINUTES", "30"))
+
+# --- WhatsApp Cloud API ---
+WHATSAPP_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "yessare123")
+WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',

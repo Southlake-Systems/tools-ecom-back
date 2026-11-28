@@ -40,6 +40,8 @@ class ProductSerializer(serializers.ModelSerializer):
     categories = CategorySerializer(many=True, read_only=True)
 
     image = serializers.SerializerMethodField()
+    thumbnail = serializers.SerializerMethodField()
+    is_in_stock = serializers.BooleanField(read_only=True)
 
     category_ids = serializers.PrimaryKeyRelatedField(
         many=True,
@@ -53,11 +55,15 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         fields = [
             "id",
+            "slug",
+            "sku",
             "name",
             "brand",
             "description",
             "model_number",
             "stock",
+            "is_in_stock",
+            "is_active",
             "categories",
             "category_ids",
             "warranty",
@@ -65,6 +71,15 @@ class ProductSerializer(serializers.ModelSerializer):
             "specifications",
             "price",
             "image",
+            "thumbnail",
+            "hsn_code",
+            "gst_rate",
+            "price_includes_tax",
+            "weight_grams",
+            "length_cm",
+            "width_cm",
+            "height_cm",
+            "low_stock_threshold",
         ]
         extra_kwargs = {
             "brand": {"required": True},
@@ -75,7 +90,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
 
-        product_image = obj.images.first()
+        product_image = obj.thumbnail or obj.images.first()
 
         if not product_image:
             return None
@@ -93,6 +108,9 @@ class ProductSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(url)
 
         return url
+
+    def get_thumbnail(self, obj):
+        return self.get_image(obj)
 
     def create(self, validated_data):
 

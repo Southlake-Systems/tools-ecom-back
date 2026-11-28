@@ -10,7 +10,8 @@ class SectionProductInline(admin.TabularInline):
 
 # 🔹 HomeSection Admin
 class HomeSectionAdmin(admin.ModelAdmin):
-    list_display = ["title", "order"]
+    list_display = ["title", "order", "is_active"]
+    list_filter = ["is_active"]
     ordering = ["order"]
     inlines = [SectionProductInline]
 

@@ -19,7 +19,7 @@ class ProductLiveSearch(APIView):
         if len(q) < 2 and not brand:
             return Response([])
 
-        products = Product.objects.all()
+        products = Product.objects.filter(is_active=True)
 
         if brand:
             products = products.filter(brand_id=brand)

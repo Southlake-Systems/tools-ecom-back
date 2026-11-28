@@ -6,6 +6,7 @@ class Profile(models.Model):
     class Role(models.TextChoices):
         ADMIN = "admin", "Admin"
         VIEWER = "viewer", "Viewer"
+        CUSTOMER = "customer", "Customer"
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,

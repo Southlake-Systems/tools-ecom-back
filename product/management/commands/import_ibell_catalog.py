@@ -2,6 +2,7 @@ import json
 import os
 import re
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from django.core.files import File
 from django.core.management.base import BaseCommand
@@ -38,12 +39,18 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             "--json",
-            default="/home/das/Downloads/ibell_products.json",
+            default=os.getenv(
+                "IBELL_JSON",
+                str(Path.home() / "Downloads" / "ibell_products.json"),
+            ),
             help="Path to the ibell_products.json file.",
         )
         parser.add_argument(
             "--photos",
-            default="/home/das/Downloads/ibell_photos",
+            default=os.getenv(
+                "IBELL_PHOTOS",
+                str(Path.home() / "Downloads" / "ibell_photos"),
+            ),
             help="Path to the ibell_photos directory.",
         )
         parser.add_argument(

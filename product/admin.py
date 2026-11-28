@@ -50,18 +50,23 @@ class ProductAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "name",
+        "sku",
         "brand",
         "stock",
+        "is_active",
     )
 
     list_filter = (
         "brand",
         "categories",
+        "is_active",
     )
 
     search_fields = (
         "name",
+        "sku",
         "model_number",
+        "hsn_code",
         "brand__name",
     )
 
@@ -81,9 +86,12 @@ class ProductAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "name",
+                    "slug",
+                    "sku",
                     "brand",
                     "description",
                     "model_number",
+                    "is_active",
                 )
             },
         ),
@@ -92,8 +100,23 @@ class ProductAdmin(admin.ModelAdmin):
             {
                 "fields": (
                     "stock",
+                    "low_stock_threshold",
                     "warranty",
                     "thumbnail",
+                )
+            },
+        ),
+        (
+            "Tax & Shipping",
+            {
+                "fields": (
+                    "hsn_code",
+                    "gst_rate",
+                    "price_includes_tax",
+                    "weight_grams",
+                    "length_cm",
+                    "width_cm",
+                    "height_cm",
                 )
             },
         ),
@@ -167,10 +190,16 @@ class CategoryAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "name",
+        "slug",
+        "is_active",
+        "position",
     )
 
+    list_filter = ("is_active",)
+    prepopulated_fields = {"slug": ("name",)}
     search_fields = (
         "name",
+        "slug",
     )
 
 

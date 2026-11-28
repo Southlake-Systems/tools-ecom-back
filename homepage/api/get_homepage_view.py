@@ -9,7 +9,15 @@ class HomePageView(APIView):
     def get(self, request):
         count = int(request.query_params.get('count', 0))  # FIX
 
-        sections = HomeSection.objects.all().order_by("order")
+        sections = HomeSection.objects.all()
+        include_inactive = request.query_params.get("include_inactive") == "true"
+        if not (
+            include_inactive
+            and request.user.is_authenticated
+            and request.user.is_staff
+        ):
+            sections = sections.filter(is_active=True)
+        sections = sections.order_by("order")
 
         serializer = HomeSectionSerializer(
             sections,

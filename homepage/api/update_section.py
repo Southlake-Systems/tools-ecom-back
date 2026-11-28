@@ -24,6 +24,9 @@ class UpdateSection(APIView):
         if "order" in data:
             section.order = data["order"]
 
+        if "is_active" in data:
+            section.is_active = bool(data["is_active"])
+
         section.save()
 
         # --- update products (if provided) ---

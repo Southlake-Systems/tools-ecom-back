@@ -1,0 +1,65 @@
+# Yessare API
+
+Django + DRF backend for the Yessare tools storefront and admin panel.
+
+## Stack
+
+- Django 6 + Django REST Framework
+- Postgres 16
+- Redis + Celery (image processing, bulk imports, background work)
+- JWT auth (separate staff and customer realms)
+- S3 or local media storage
+
+## Apps
+
+| App | Responsibility |
+|---|---|
+| `accounts` | Staff login, RBAC roles, permissions |
+| `customers` | Google customer login, profiles, addresses |
+| `product` | Products, prices, images, categories, bulk import |
+| `brands` | Brands and logos |
+| `homepage` | Merchandising sections |
+| `orders` | Orders, order snapshots, payments, stock reservations/ledger |
+| `whatsapp` | Meta WhatsApp Cloud API webhook and menu bot |
+| `catalogure` | Local product-photo capture utility |
+
+## Quick start
+
+```bash
+cp .env.example .env
+uv sync
+uv run python manage.py migrate
+uv run python manage.py runserver
+```
+
+Celery worker:
+
+```bash
+uv run celery -A config worker --loglevel=info
+```
+
+## Tests
+
+```bash
+uv run python manage.py test
+```
+
+CI runs the same command against a Postgres service.
+
+## Docs
+
+- [PHASE0.md](./PHASE0.md) — commerce foundation already shipped
+- [ROADMAP.md](./ROADMAP.md) — multi-phase plan through v1
+- [DEPLOY.md](./DEPLOY.md) — Docker/nginx deployment
+
+## Main API prefixes
+
+```
+/auth/       staff login and token refresh
+/customer/   Google customer auth, profile, addresses
+/orders/     customer order history and cancellation
+/product/    catalog, search, images, bulk import
+/brand/      brand catalog
+/home/       homepage sections
+/whatsapp/   Meta webhook
+```

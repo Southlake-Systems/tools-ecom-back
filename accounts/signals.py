@@ -9,9 +9,17 @@ User = get_user_model()
 
 @receiver(post_save, sender=User)
 def ensure_profile(sender, instance, created, **kwargs):
-    if hasattr(instance, "profile"):
+    # Use a DB check rather than hasattr(): accessing the reverse relation on
+    # an unsaved/new instance caches "missing" and would hide the profile we
+    # create immediately afterwards.
+    if Profile.objects.filter(user_id=instance.pk).exists():
         return
-    Profile.objects.create(
-        user=instance,
-        role=Profile.Role.ADMIN if instance.is_superuser else Profile.Role.VIEWER,
-    )
+
+    if instance.is_superuser:
+        role = Profile.Role.ADMIN
+    elif instance.is_staff:
+        role = Profile.Role.VIEWER
+    else:
+        role = Profile.Role.CUSTOMER
+
+    Profile.objects.create(user=instance, role=role)
