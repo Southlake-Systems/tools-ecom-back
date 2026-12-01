@@ -111,6 +111,27 @@ npm ci
 npm run dev
 ```
 
+### Google OAuth Web client
+
+1. Google Cloud Console → **Google Auth Platform → Clients → Create client**.
+2. Application type: **Web application**.
+3. Authorized JavaScript origins (no trailing slash, no path):
+   - `http://localhost:3000`
+   - `http://127.0.0.1:3000`
+   - `https://yessaretools.com`
+   - `https://www.yessaretools.com`
+   - add the staging origin if used
+4. Authorized redirect URIs: **none** — the storefront uses the Google
+   Identity Services ID-token flow, not an authorization-code redirect.
+5. Put the client ID in both env files:
+   - backend: `GOOGLE_OAUTH_CLIENT_ID`
+   - frontend: `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
+6. The **client secret is not used** by this flow. Never add it to the
+   frontend or commit it; store it only in backend secrets if a future
+   server-side OAuth flow needs it.
+7. In **Audience**, either publish the app or add the Google accounts that
+   will sign in as test users.
+
 ## Tests
 
 ```bash
