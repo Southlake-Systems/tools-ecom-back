@@ -54,6 +54,10 @@ htmlcov/
 # Logs
 *.log
 
+# Celery beat
+celerybeat-schedule*
+
+
 # Docker (if you add later)
 *.pid
 *.seed
