@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     'customers',
     'cart',
     'orders',
+    'shipping',
     'product',
     'brands',
     'homepage',
@@ -154,17 +155,7 @@ GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 # --- Commerce ---
 ORDER_RESERVATION_MINUTES = int(os.getenv("ORDER_RESERVATION_MINUTES", "30"))
 
-# Shipping is provisional in Phase 1. Phase 3 replaces the flat courier fee
-# with carrier rate quotes based on weight and dimensions.
-LOCAL_DELIVERY_PINCODE_PREFIXES = os.getenv(
-    "LOCAL_DELIVERY_PINCODE_PREFIXES", "690,691"
-)
-LOCAL_DELIVERY_FEE = Decimal(os.getenv("LOCAL_DELIVERY_FEE", "50"))
-LOCAL_DELIVERY_FREE_ABOVE = Decimal(
-    os.getenv("LOCAL_DELIVERY_FREE_ABOVE", "2000")
-)
-COURIER_FLAT_FEE = Decimal(os.getenv("COURIER_FLAT_FEE", "150"))
-COURIER_FREE_ABOVE = Decimal(os.getenv("COURIER_FREE_ABOVE", "5000"))
+# Delivery zones, fees and ETAs are managed in the shipping app (Django admin).
 COD_FEE = Decimal(os.getenv("COD_FEE", "0"))
 
 # --- Store / tax invoice ---

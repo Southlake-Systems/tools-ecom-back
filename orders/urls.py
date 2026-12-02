@@ -3,7 +3,9 @@ from django.urls import path
 from .views import (
     AdminOrderDetailView,
     AdminOrderListView,
+    AdminOrderShipmentView,
     AdminOrderStatusView,
+    AdminShipmentEventView,
     CheckoutOptionsView,
     CheckoutQuoteView,
     OrderCancelView,
@@ -30,6 +32,16 @@ urlpatterns = [
         "admin/<int:pk>/status/",
         AdminOrderStatusView.as_view(),
         name="admin-order-status",
+    ),
+    path(
+        "admin/<int:pk>/shipment/",
+        AdminOrderShipmentView.as_view(),
+        name="admin-order-shipment",
+    ),
+    path(
+        "admin/<int:pk>/shipment/events/",
+        AdminShipmentEventView.as_view(),
+        name="admin-order-shipment-events",
     ),
     path("<str:number>/", OrderDetailView.as_view(), name="order-detail"),
     path(

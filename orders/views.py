@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -18,7 +19,7 @@ from cart.services import build_cart
 from customers.models import Address
 
 from .invoices import build_invoice_pdf
-from .models import Order
+from .models import Order, Shipment, ShipmentEvent
 from .serializers import (
     AdminOrderListSerializer,
     CheckoutOptionsSerializer,
@@ -27,6 +28,9 @@ from .serializers import (
     OrderDetailSerializer,
     OrderListSerializer,
     OrderStatusUpdateSerializer,
+    ShipmentEventWriteSerializer,
+    ShipmentSerializer,
+    ShipmentWriteSerializer,
 )
 from .services import (
     InsufficientStock,
@@ -36,6 +40,8 @@ from .services import (
     money,
     transition_order,
 )
+from shipping.services import option_dict
+
 from .shipping import get_option, quote_options
 from .tasks import send_order_confirmation
 
@@ -51,16 +57,6 @@ def _cart_for(customer):
 
 def _address_for(customer, address_id):
     return Address.objects.filter(pk=address_id, customer=customer).first()
-
-
-def _option_dict(option):
-    return {
-        "type": option.type,
-        "label": option.label,
-        "fee": f"{option.fee:.2f}",
-        "eta": option.eta,
-        "note": option.note,
-    }
 
 
 def _queue_order_notifications(order_id):
@@ -80,6 +76,10 @@ def _quote(customer, address, fulfillment_type, payment_method):
         raise ValueError("Your cart is empty.")
 
     option = get_option(address, summary["subtotal"], fulfillment_type)
+
+    if payment_method == COD and not option.cod_available:
+        raise ValueError("Cash on delivery is not available for this pincode.")
+
     cod_fee = settings.COD_FEE if payment_method == COD else Decimal("0.00")
     grand_total = money(
         summary["subtotal"] + summary["tax_payable"] + option.fee + cod_fee
@@ -113,7 +113,7 @@ class CheckoutOptionsView(APIView):
             {
                 "subtotal": f"{summary['subtotal']:.2f}",
                 "item_count": summary["item_count"],
-                "options": [_option_dict(option) for option in options],
+                "options": [option_dict(option) for option in options],
                 "issues": summary["issues"],
             }
         )
@@ -161,7 +161,7 @@ class CheckoutQuoteView(APIView):
                 "cod_fee": f"{cod_fee:.2f}",
                 "grand_total": f"{grand_total:.2f}",
                 "currency": "INR",
-                "shipping_option": _option_dict(option),
+                "shipping_option": option_dict(option),
                 "issues": summary["issues"],
             }
         )
@@ -404,3 +404,112 @@ class AdminOrderStatusView(APIView):
             .get(pk=order.pk)
         )
         return Response(OrderDetailSerializer(order).data)
+
+
+def _shipment_for(order):
+    try:
+        return order.shipment
+    except Shipment.DoesNotExist:
+        return None
+
+
+class AdminOrderShipmentView(APIView):
+    permission_classes = [IsAdminOrPanelReadOnly]
+
+    def get(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
+        shipment = _shipment_for(order)
+        return Response(
+            {"shipment": ShipmentSerializer(shipment).data if shipment else None}
+        )
+
+    def post(self, request, pk):
+        return self._upsert(request, pk)
+
+    def patch(self, request, pk):
+        return self._upsert(request, pk)
+
+    def _upsert(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
+        serializer = ShipmentWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        shipment = _shipment_for(order)
+        previous_status = shipment.status if shipment else None
+
+        if not shipment:
+            if not data.get("carrier"):
+                return Response(
+                    {"detail": "Carrier is required when creating a shipment."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            shipment = Shipment(order=order, carrier=data["carrier"])
+
+        for field in ("carrier", "service", "tracking_number", "status", "notes"):
+            if field in data:
+                setattr(shipment, field, data[field])
+
+        if shipment.status in (
+            Shipment.Status.PICKED_UP,
+            Shipment.Status.IN_TRANSIT,
+            Shipment.Status.OUT_FOR_DELIVERY,
+        ) and not shipment.shipped_at:
+            shipment.shipped_at = timezone.now()
+
+        if shipment.status == Shipment.Status.DELIVERED and not shipment.delivered_at:
+            shipment.delivered_at = timezone.now()
+
+        shipment.save()
+
+        if previous_status != shipment.status:
+            ShipmentEvent.objects.create(
+                shipment=shipment,
+                status=shipment.status,
+                note="Shipment updated from admin",
+            )
+
+        return Response(
+            {"shipment": ShipmentSerializer(shipment).data},
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminShipmentEventView(APIView):
+    permission_classes = [IsAdminOrPanelReadOnly]
+
+    def post(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
+        shipment = _shipment_for(order)
+        if not shipment:
+            return Response(
+                {"detail": "Create a shipment before adding tracking events."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ShipmentEventWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        ShipmentEvent.objects.create(
+            shipment=shipment,
+            status=data["status"],
+            location=data.get("location", ""),
+            note=data.get("note", ""),
+        )
+
+        shipment.status = data["status"]
+        if shipment.status in (
+            Shipment.Status.PICKED_UP,
+            Shipment.Status.IN_TRANSIT,
+            Shipment.Status.OUT_FOR_DELIVERY,
+        ) and not shipment.shipped_at:
+            shipment.shipped_at = timezone.now()
+        if shipment.status == Shipment.Status.DELIVERED and not shipment.delivered_at:
+            shipment.delivered_at = timezone.now()
+        shipment.save()
+
+        return Response(
+            {"shipment": ShipmentSerializer(shipment).data},
+            status=status.HTTP_201_CREATED,
+        )

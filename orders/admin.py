@@ -5,6 +5,8 @@ from .models import (
     OrderItem,
     OrderStatusEvent,
     Payment,
+    Shipment,
+    ShipmentEvent,
     StockMovement,
     StockReservation,
 )
@@ -33,6 +35,19 @@ class OrderStatusEventInline(admin.TabularInline):
     extra = 0
     readonly_fields = ("from_status", "to_status", "note", "actor", "created_at")
     can_delete = False
+
+
+class ShipmentInline(admin.StackedInline):
+    model = Shipment
+    extra = 0
+    max_num = 1
+    readonly_fields = ("created_at", "updated_at")
+
+
+class ShipmentEventInline(admin.TabularInline):
+    model = ShipmentEvent
+    extra = 0
+    readonly_fields = ("created_at",)
 
 
 class PaymentInline(admin.TabularInline):
@@ -86,7 +101,12 @@ class OrderAdmin(admin.ModelAdmin):
         "tax_total",
         "grand_total",
     )
-    inlines = [OrderItemInline, PaymentInline, OrderStatusEventInline]
+    inlines = [
+        OrderItemInline,
+        PaymentInline,
+        ShipmentInline,
+        OrderStatusEventInline,
+    ]
     date_hierarchy = "created_at"
 
 
@@ -111,6 +131,28 @@ class StockMovementAdmin(admin.ModelAdmin):
     list_filter = ("reason", "created_at")
     search_fields = ("product__name", "reference_id", "note")
     readonly_fields = ("created_at",)
+
+
+@admin.register(Shipment)
+class ShipmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "order",
+        "carrier",
+        "tracking_number",
+        "status",
+        "shipped_at",
+        "delivered_at",
+    )
+    list_filter = ("status", "carrier")
+    search_fields = ("order__number", "tracking_number", "carrier")
+    inlines = [ShipmentEventInline]
+
+
+@admin.register(ShipmentEvent)
+class ShipmentEventAdmin(admin.ModelAdmin):
+    list_display = ("shipment", "status", "location", "created_at")
+    list_filter = ("status",)
+    search_fields = ("shipment__order__number", "shipment__tracking_number")
 
 
 @admin.register(Payment)

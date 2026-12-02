@@ -20,7 +20,8 @@ Django + DRF backend for the Yessare tools storefront and admin panel.
 | `product` | Products, prices, images, categories, bulk import |
 | `brands` | Brands and logos |
 | `homepage` | Merchandising sections |
-| `orders` | Orders, order snapshots, payments, stock reservations/ledger |
+| `orders` | Orders, order snapshots, payments, shipments, stock reservations/ledger |
+| `shipping` | Delivery zones, pincode serviceability and fees |
 | `whatsapp` | Meta WhatsApp Cloud API webhook and menu bot |
 | `catalogure` | Local product-photo capture utility |
 
@@ -51,6 +52,7 @@ CI runs the same command against a Postgres service.
 
 - [PHASE0.md](./PHASE0.md) — commerce foundation
 - [PHASE1.md](./PHASE1.md) — cart, COD checkout, orders and admin fulfillment
+- [PHASE3.md](./PHASE3.md) — delivery zones, serviceability and shipment tracking
 - [ROADMAP.md](./ROADMAP.md) — multi-phase plan through v1
 - [DEPLOY.md](./DEPLOY.md) — Docker/nginx deployment
 
@@ -63,5 +65,6 @@ CI runs the same command against a Postgres service.
 /product/    catalog, search, images, bulk import
 /brand/      brand catalog
 /home/       homepage sections
+/shipping/   pincode serviceability
 /whatsapp/   Meta webhook
 ```

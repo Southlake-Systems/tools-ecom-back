@@ -253,6 +253,54 @@ class Payment(models.Model):
         return f"{self.order.number} — {self.status}"
 
 
+class Shipment(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PICKED_UP = "picked_up", "Picked up"
+        IN_TRANSIT = "in_transit", "In transit"
+        OUT_FOR_DELIVERY = "out_for_delivery", "Out for delivery"
+        DELIVERED = "delivered", "Delivered"
+        RTO = "rto", "Returned to origin"
+        CANCELLED = "cancelled", "Cancelled"
+
+    order = models.OneToOneField(
+        Order, on_delete=models.CASCADE, related_name="shipment"
+    )
+    carrier = models.CharField(max_length=100)
+    service = models.CharField(max_length=100, blank=True)
+    tracking_number = models.CharField(max_length=100, blank=True, db_index=True)
+    status = models.CharField(
+        max_length=30, choices=Status.choices, default=Status.PENDING
+    )
+    shipped_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.order.number} — {self.carrier} ({self.status})"
+
+
+class ShipmentEvent(models.Model):
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.CASCADE, related_name="events"
+    )
+    status = models.CharField(max_length=30, choices=Shipment.Status.choices)
+    location = models.CharField(max_length=150, blank=True)
+    note = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"{self.shipment.order.number}: {self.status}"
+
+
 class StockReservation(models.Model):
     class Status(models.TextChoices):
         HELD = "held", "Held"

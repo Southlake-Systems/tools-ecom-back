@@ -605,3 +605,57 @@ class AdminOrderTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_creates_shipment_and_tracking_events(self):
+        self.client.force_authenticate(self.admin)
+        url = f"/orders/admin/{self.order.pk}/shipment/"
+
+        response = self.client.post(
+            url,
+            {
+                "carrier": "Shiprocket",
+                "service": "Surface",
+                "tracking_number": "AWB123",
+                "status": "picked_up",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        shipment = response.data["shipment"]
+        self.assertEqual(shipment["carrier"], "Shiprocket")
+        self.assertEqual(shipment["status"], "picked_up")
+        self.assertIsNotNone(shipment["shipped_at"])
+
+        event = self.client.post(
+            f"{url}events/",
+            {"status": "in_transit", "location": "Kochi", "note": "Reached hub"},
+            format="json",
+        )
+        self.assertEqual(event.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(event.data["shipment"]["events"]), 2)
+
+        self.client.force_authenticate(self.customer_user)
+        detail = self.client.get(f"/orders/{self.order.number}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data["shipment"]["tracking_number"], "AWB123")
+        self.assertEqual(
+            detail.data["shipment"]["events"][-1]["location"], "Kochi"
+        )
+
+    def test_customer_cannot_update_shipment(self):
+        self.client.force_authenticate(self.customer_user)
+        response = self.client.post(
+            f"/orders/admin/{self.order.pk}/shipment/",
+            {"carrier": "Fake"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_viewer_cannot_update_shipment(self):
+        self.client.force_authenticate(self.viewer)
+        response = self.client.post(
+            f"/orders/admin/{self.order.pk}/shipment/",
+            {"carrier": "Fake"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

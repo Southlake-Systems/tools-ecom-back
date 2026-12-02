@@ -146,9 +146,9 @@ A customer can pay online, the order is confirmed only after a verified webhook,
 
 ---
 
-## Phase 3 — Delivery at scale
+## Phase 3 — Delivery at scale (partially implemented)
 
-Target: roughly 2–3 developer-weeks.
+Status: **Phase 3.1 implemented** — delivery zones, pincode serviceability and manual shipment tracking. Carrier API integration is pending credentials. See [PHASE3.md](./PHASE3.md).
 
 ### Backend
 

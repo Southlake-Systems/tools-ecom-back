@@ -1,6 +1,13 @@
 from rest_framework import serializers
 
-from .models import Order, OrderItem, OrderStatusEvent, Payment
+from .models import (
+    Order,
+    OrderItem,
+    OrderStatusEvent,
+    Payment,
+    Shipment,
+    ShipmentEvent,
+)
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -42,6 +49,32 @@ class PaymentSerializer(serializers.ModelSerializer):
             "status",
             "method",
             "created_at",
+        ]
+
+
+class ShipmentEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShipmentEvent
+        fields = ["id", "status", "location", "note", "created_at"]
+
+
+class ShipmentSerializer(serializers.ModelSerializer):
+    events = ShipmentEventSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Shipment
+        fields = [
+            "id",
+            "carrier",
+            "service",
+            "tracking_number",
+            "status",
+            "shipped_at",
+            "delivered_at",
+            "notes",
+            "events",
+            "created_at",
+            "updated_at",
         ]
 
 
@@ -87,6 +120,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     shipping_address = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField()
     customer_email = serializers.SerializerMethodField()
+    shipment = serializers.SerializerMethodField()
     is_cancellable = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -106,6 +140,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "items",
             "status_events",
             "payments",
+            "shipment",
             "subtotal",
             "discount_total",
             "tax_total",
@@ -136,6 +171,39 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 
     def get_customer_email(self, obj):
         return obj.customer.user.email
+
+    def get_shipment(self, obj):
+        try:
+            shipment = obj.shipment
+        except Shipment.DoesNotExist:
+            return None
+        return ShipmentSerializer(shipment).data
+
+
+class ShipmentWriteSerializer(serializers.Serializer):
+    carrier = serializers.CharField(max_length=100, required=False)
+    service = serializers.CharField(
+        max_length=100, required=False, allow_blank=True
+    )
+    tracking_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True
+    )
+    status = serializers.ChoiceField(
+        choices=Shipment.Status.choices, required=False
+    )
+    notes = serializers.CharField(
+        required=False, allow_blank=True, max_length=2000
+    )
+
+
+class ShipmentEventWriteSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Shipment.Status.choices)
+    location = serializers.CharField(
+        max_length=150, required=False, allow_blank=True
+    )
+    note = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
 
 
 class CheckoutOptionsSerializer(serializers.Serializer):

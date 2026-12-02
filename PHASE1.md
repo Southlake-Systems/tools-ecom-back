@@ -24,12 +24,14 @@ Status: **implemented and tested** (backend: 55 tests passing; frontend: typeche
 - Idempotency key required; retries return the original order and never double-charge or double-reserve.
 - COD is the only payment method in Phase 1; Razorpay is Phase 2.
 
-### Delivery (Phase 1 estimate)
+### Delivery
 
-- Local delivery for pincodes starting with `690` / `691`.
-- Flat courier estimate for all other pincodes.
-- Store pickup.
-- These are provisional; Phase 3 replaces them with carrier rates and AWB tracking.
+- Delivery zones, pincode prefixes, fees, free-delivery thresholds and ETAs
+  are managed in the `shipping` app (Django admin).
+- Seeded zones: Local delivery — Kollam, Kerala, Rest of India.
+- Store pickup is available from the Kollam store.
+- Shipments and tracking events are managed manually for now; real carrier
+  APIs are Phase 3 work. See [PHASE3.md](./PHASE3.md).
 
 ### Orders
 
@@ -60,11 +62,6 @@ Status: **implemented and tested** (backend: 55 tests passing; frontend: typeche
 Add these to `tools-ecom-back/.env` in production:
 
 ```env
-LOCAL_DELIVERY_PINCODE_PREFIXES=690,691
-LOCAL_DELIVERY_FEE=50
-LOCAL_DELIVERY_FREE_ABOVE=2000
-COURIER_FLAT_FEE=150
-COURIER_FREE_ABOVE=5000
 COD_FEE=0
 
 STORE_NAME=Yessare Tools
