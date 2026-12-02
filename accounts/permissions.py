@@ -31,6 +31,26 @@ class IsPanelUser(BasePermission):
         )
 
 
+class IsAdminOrPanelReadOnly(BasePermission):
+    """Panel staff can read; only the admin role can write."""
+
+    message = "You need an admin role to perform this action."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (
+            user
+            and user.is_authenticated
+            and (user.is_staff or user.is_superuser)
+        ):
+            return False
+
+        if request.method in SAFE_METHODS:
+            return True
+
+        return get_role(user) == Profile.Role.ADMIN
+
+
 class IsCustomer(BasePermission):
     """Authenticated customer account (has a CustomerProfile, is not staff)."""
 

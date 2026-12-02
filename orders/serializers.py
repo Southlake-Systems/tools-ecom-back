@@ -85,6 +85,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     status_events = OrderStatusEventSerializer(many=True, read_only=True)
     payments = PaymentSerializer(many=True, read_only=True)
     shipping_address = serializers.SerializerMethodField()
+    customer_name = serializers.SerializerMethodField()
+    customer_email = serializers.SerializerMethodField()
     is_cancellable = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -94,6 +96,8 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "number",
             "email",
             "phone",
+            "customer_name",
+            "customer_email",
             "status",
             "payment_status",
             "payment_method",
@@ -122,3 +126,108 @@ class OrderDetailSerializer(serializers.ModelSerializer):
 
     def get_shipping_address(self, obj):
         return obj.shipping_address
+
+    def get_customer_name(self, obj):
+        return (
+            obj.shipping_contact_name
+            or obj.customer.full_name
+            or obj.customer.user.email
+        )
+
+    def get_customer_email(self, obj):
+        return obj.customer.user.email
+
+
+class CheckoutOptionsSerializer(serializers.Serializer):
+    address_id = serializers.IntegerField()
+
+    def validate_address_id(self, value):
+        from customers.models import Address
+
+        customer = self.context["customer"]
+        if not Address.objects.filter(pk=value, customer=customer).exists():
+            raise serializers.ValidationError("Address not found.")
+        return value
+
+
+class CheckoutQuoteSerializer(CheckoutOptionsSerializer):
+    fulfillment_type = serializers.ChoiceField(
+        choices=Order.FulfillmentType.choices
+    )
+    payment_method = serializers.ChoiceField(
+        choices=Order.PaymentMethod.choices,
+        default=Order.PaymentMethod.COD,
+    )
+
+
+class OrderCreateSerializer(serializers.Serializer):
+    address_id = serializers.IntegerField()
+    fulfillment_type = serializers.ChoiceField(
+        choices=Order.FulfillmentType.choices,
+        default=Order.FulfillmentType.LOCAL_DELIVERY,
+    )
+    payment_method = serializers.ChoiceField(
+        choices=[(Order.PaymentMethod.COD, "Cash on delivery")],
+        default=Order.PaymentMethod.COD,
+    )
+    customer_note = serializers.CharField(
+        required=False, allow_blank=True, max_length=1000
+    )
+    idempotency_key = serializers.CharField(max_length=100)
+
+    def validate_address_id(self, value):
+        from customers.models import Address
+
+        customer = self.context["customer"]
+        address = Address.objects.filter(pk=value, customer=customer).first()
+        if not address:
+            raise serializers.ValidationError("Address not found.")
+        self._address = address
+        return value
+
+    @property
+    def address(self):
+        return self._address
+
+
+class OrderStatusUpdateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=Order.Status.choices)
+    note = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
+
+
+class AdminOrderListSerializer(serializers.ModelSerializer):
+    customer_name = serializers.SerializerMethodField()
+    customer_email = serializers.SerializerMethodField()
+    item_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "number",
+            "customer_name",
+            "customer_email",
+            "status",
+            "payment_status",
+            "payment_method",
+            "fulfillment_type",
+            "grand_total",
+            "currency",
+            "item_count",
+            "created_at",
+        ]
+
+    def get_customer_name(self, obj):
+        return (
+            obj.shipping_contact_name
+            or obj.customer.full_name
+            or obj.customer.user.email
+        )
+
+    def get_customer_email(self, obj):
+        return obj.customer.user.email
+
+    def get_item_count(self, obj):
+        return sum(item.quantity for item in obj.items.all())

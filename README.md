@@ -16,6 +16,7 @@ Django + DRF backend for the Yessare tools storefront and admin panel.
 |---|---|
 | `accounts` | Staff login, RBAC roles, permissions |
 | `customers` | Google customer login, profiles, addresses |
+| `cart` | Customer cart and line items |
 | `product` | Products, prices, images, categories, bulk import |
 | `brands` | Brands and logos |
 | `homepage` | Merchandising sections |
@@ -48,7 +49,8 @@ CI runs the same command against a Postgres service.
 
 ## Docs
 
-- [PHASE0.md](./PHASE0.md) — commerce foundation already shipped
+- [PHASE0.md](./PHASE0.md) — commerce foundation
+- [PHASE1.md](./PHASE1.md) — cart, COD checkout, orders and admin fulfillment
 - [ROADMAP.md](./ROADMAP.md) — multi-phase plan through v1
 - [DEPLOY.md](./DEPLOY.md) — Docker/nginx deployment
 

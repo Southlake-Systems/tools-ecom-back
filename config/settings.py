@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 from pathlib import Path
 from datetime import timedelta
+from decimal import Decimal
 import os
 from dotenv import load_dotenv
 
@@ -55,6 +56,12 @@ CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
+CELERY_BEAT_SCHEDULE = {
+    "expire-stock-reservations": {
+        "task": "orders.tasks.expire_stock_reservations",
+        "schedule": 300.0,
+    },
+}
 
 
 
@@ -74,6 +81,7 @@ INSTALLED_APPS = [
     'storages',
     'accounts',
     'customers',
+    'cart',
     'orders',
     'product',
     'brands',
@@ -145,6 +153,42 @@ GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 
 # --- Commerce ---
 ORDER_RESERVATION_MINUTES = int(os.getenv("ORDER_RESERVATION_MINUTES", "30"))
+
+# Shipping is provisional in Phase 1. Phase 3 replaces the flat courier fee
+# with carrier rate quotes based on weight and dimensions.
+LOCAL_DELIVERY_PINCODE_PREFIXES = os.getenv(
+    "LOCAL_DELIVERY_PINCODE_PREFIXES", "690,691"
+)
+LOCAL_DELIVERY_FEE = Decimal(os.getenv("LOCAL_DELIVERY_FEE", "50"))
+LOCAL_DELIVERY_FREE_ABOVE = Decimal(
+    os.getenv("LOCAL_DELIVERY_FREE_ABOVE", "2000")
+)
+COURIER_FLAT_FEE = Decimal(os.getenv("COURIER_FLAT_FEE", "150"))
+COURIER_FREE_ABOVE = Decimal(os.getenv("COURIER_FREE_ABOVE", "5000"))
+COD_FEE = Decimal(os.getenv("COD_FEE", "0"))
+
+# --- Store / tax invoice ---
+STORE_NAME = os.getenv("STORE_NAME", "Yessare Tools")
+STORE_ADDRESS = os.getenv(
+    "STORE_ADDRESS", "Chakkuvally, Kollam, Kerala 690520, India"
+)
+STORE_GSTIN = os.getenv("STORE_GSTIN", "")
+STORE_PHONE = os.getenv("STORE_PHONE", "+91 9633 968 574")
+STORE_EMAIL = os.getenv("STORE_EMAIL", "support@yessaretools.com")
+
+# --- Email notifications ---
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend"
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL", "Yessare Tools <orders@yessaretools.com>"
+)
+ORDER_NOTIFICATION_EMAIL = os.getenv("ORDER_NOTIFICATION_EMAIL", "")
 
 # --- WhatsApp Cloud API ---
 WHATSAPP_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")

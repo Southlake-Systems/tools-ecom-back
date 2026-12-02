@@ -393,6 +393,60 @@ def mark_paid(order, actor=None, note="Payment captured"):
     return order
 
 
+ALLOWED_TRANSITIONS = {
+    Order.Status.PAID: {
+        Order.Status.PROCESSING,
+        Order.Status.CANCELLED,
+    },
+    Order.Status.PROCESSING: {
+        Order.Status.PACKED,
+        Order.Status.CANCELLED,
+    },
+    Order.Status.PACKED: {
+        Order.Status.SHIPPED,
+        Order.Status.CANCELLED,
+    },
+    Order.Status.SHIPPED: {
+        Order.Status.OUT_FOR_DELIVERY,
+    },
+    Order.Status.OUT_FOR_DELIVERY: {
+        Order.Status.DELIVERED,
+    },
+}
+
+
+@transaction.atomic
+def transition_order(order, to_status, actor=None, note=""):
+    """Move an order through the fulfillment state machine."""
+    order = Order.objects.select_for_update().get(pk=order.pk)
+
+    if to_status == Order.Status.CANCELLED:
+        return cancel_order(order, actor=actor, reason=note or "Order cancelled")
+
+    allowed = ALLOWED_TRANSITIONS.get(order.status, set())
+    if to_status not in allowed:
+        raise InvalidOrderState(
+            f"Cannot move {order.number} from {order.status} to {to_status}."
+        )
+
+    previous = order.status
+    order.status = to_status
+    if to_status == Order.Status.DELIVERED:
+        order.delivered_at = timezone.now()
+        order.save(update_fields=["status", "delivered_at", "updated_at"])
+    else:
+        order.save(update_fields=["status", "updated_at"])
+
+    OrderStatusEvent.objects.create(
+        order=order,
+        from_status=previous,
+        to_status=to_status,
+        note=note,
+        actor=actor,
+    )
+    return order
+
+
 @transaction.atomic
 def cancel_order(order, actor=None, reason=""):
     order = Order.objects.select_for_update().get(pk=order.pk)

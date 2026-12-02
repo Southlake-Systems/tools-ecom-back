@@ -1,9 +1,45 @@
 from django.urls import path
 
-from .views import OrderCancelView, OrderDetailView, OrderListView
+from .views import (
+    AdminOrderDetailView,
+    AdminOrderListView,
+    AdminOrderStatusView,
+    CheckoutOptionsView,
+    CheckoutQuoteView,
+    OrderCancelView,
+    OrderDetailView,
+    OrderInvoiceView,
+    OrderListCreateView,
+)
 
 urlpatterns = [
-    path("", OrderListView.as_view(), name="order-list"),
+    path("", OrderListCreateView.as_view(), name="order-list-create"),
+    path(
+        "checkout/options/",
+        CheckoutOptionsView.as_view(),
+        name="checkout-options",
+    ),
+    path("checkout/quote/", CheckoutQuoteView.as_view(), name="checkout-quote"),
+    path("admin/", AdminOrderListView.as_view(), name="admin-order-list"),
+    path(
+        "admin/<int:pk>/",
+        AdminOrderDetailView.as_view(),
+        name="admin-order-detail",
+    ),
+    path(
+        "admin/<int:pk>/status/",
+        AdminOrderStatusView.as_view(),
+        name="admin-order-status",
+    ),
     path("<str:number>/", OrderDetailView.as_view(), name="order-detail"),
-    path("<str:number>/cancel/", OrderCancelView.as_view(), name="order-cancel"),
+    path(
+        "<str:number>/cancel/",
+        OrderCancelView.as_view(),
+        name="order-cancel",
+    ),
+    path(
+        "<str:number>/invoice/",
+        OrderInvoiceView.as_view(),
+        name="order-invoice",
+    ),
 ]

@@ -56,9 +56,9 @@ Not yet built: cart, checkout endpoint/UI, Razorpay, shipping rates, notificatio
 
 ---
 
-## Phase 1 — Cart + COD checkout
+## Phase 1 — Cart + COD checkout (implemented)
 
-Target: roughly 3–4 developer-weeks.
+Status: **implemented**. See [PHASE1.md](./PHASE1.md) for setup, endpoints and known interim behaviour.
 
 ### Backend
 

@@ -60,6 +60,19 @@ services:
       - db
       - redis
 
+  beat:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://redis:6379/0
+    command: ["celery", "-A", "config", "beat", "--loglevel=info"]
+    depends_on:
+      - db
+      - redis
+
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped

@@ -1,11 +1,15 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core import mail
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from accounts.models import Profile
 from brands.models import Brand
+from cart.models import Cart, CartItem
 from customers.models import Address
 from product.models.product import Product, ProductPrice
 
@@ -18,6 +22,7 @@ from .services import (
     expire_reservations,
     mark_paid,
 )
+from .tasks import send_order_confirmation
 
 User = get_user_model()
 
@@ -306,3 +311,297 @@ class OrderApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["status"], Order.Status.CANCELLED)
+
+
+class CheckoutFlowTests(APITestCase):
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Makita")
+        self.product = Product.objects.create(
+            name="Angle Grinder",
+            brand=self.brand,
+            stock=10,
+            gst_rate=Decimal("18.00"),
+            price_includes_tax=True,
+        )
+        ProductPrice.objects.create(
+            product=self.product,
+            mrp=Decimal("120.00"),
+            selling_price=Decimal("100.00"),
+            discount_rate=Decimal("16.67"),
+        )
+
+        self.user = User.objects.create_user(
+            username="buyer@example.com",
+            email="buyer@example.com",
+            password="x",
+        )
+        self.customer = self.user.customer_profile
+        self.address = Address.objects.create(
+            customer=self.customer,
+            contact_name="Test Buyer",
+            phone="+91 99999 99999",
+            line1="12 Main Street",
+            city="Kollam",
+            state="Kerala",
+            pincode="691001",
+            is_default=True,
+        )
+
+        self.cart = Cart.objects.create(customer=self.customer)
+        CartItem.objects.create(cart=self.cart, product=self.product, quantity=2)
+
+        self.client.force_authenticate(self.user)
+
+    def _order_payload(self, **overrides):
+        payload = {
+            "address_id": self.address.id,
+            "fulfillment_type": "local_delivery",
+            "payment_method": "cod",
+            "customer_note": "Call before delivery",
+            "idempotency_key": "checkout-key-1",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_checkout_options(self):
+        response = self.client.post(
+            "/orders/checkout/options/",
+            {"address_id": self.address.id},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        types = [option["type"] for option in response.data["options"]]
+        self.assertIn("local_delivery", types)
+        self.assertIn("courier", types)
+        self.assertIn("pickup", types)
+
+        local = next(
+            option
+            for option in response.data["options"]
+            if option["type"] == "local_delivery"
+        )
+        self.assertEqual(local["fee"], "50.00")
+
+    def test_checkout_quote(self):
+        response = self.client.post(
+            "/orders/checkout/quote/",
+            self._order_payload(),
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["subtotal"], "200.00")
+        self.assertEqual(response.data["shipping_total"], "50.00")
+        self.assertEqual(response.data["cod_fee"], "0.00")
+        self.assertEqual(response.data["grand_total"], "250.00")
+
+    def test_place_cod_order_clears_cart_and_reserves_stock(self):
+        response = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], Order.Status.PROCESSING)
+        self.assertEqual(
+            response.data["payment_status"], Order.PaymentStatus.COD_PENDING
+        )
+        self.assertEqual(response.data["grand_total"], "250.00")
+
+        order = Order.objects.get(number=response.data["number"])
+        self.assertEqual(order.items.count(), 1)
+        self.assertEqual(order.items.first().product_name, "Angle Grinder")
+        self.assertEqual(order.shipping_pincode, "691001")
+        self.assertEqual(order.stock_reservations.get().quantity, 2)
+        self.assertEqual(available_stock(self.product), 8)
+        self.assertEqual(self.cart.items.count(), 0)
+
+    def test_checkout_is_idempotent(self):
+        first = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        )
+        second = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(first.data["number"], second.data["number"])
+        self.assertEqual(Order.objects.count(), 1)
+
+    def test_checkout_rejects_insufficient_stock(self):
+        self.product.stock = 1
+        self.product.save(update_fields=["stock"])
+
+        response = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(self.cart.items.count(), 1)
+
+    def test_order_list_and_detail(self):
+        created = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        ).data
+
+        listing = self.client.get("/orders/")
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listing.data["response"]), 1)
+
+        detail = self.client.get(f"/orders/{created['number']}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data["number"], created["number"])
+
+    def test_invoice_pdf(self):
+        created = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        ).data
+
+        response = self.client.get(f"/orders/{created['number']}/invoice/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_other_customer_cannot_download_invoice(self):
+        created = self.client.post(
+            "/orders/", self._order_payload(), format="json"
+        ).data
+
+        other = User.objects.create_user(
+            username="other@example.com",
+            email="other@example.com",
+            password="x",
+        )
+        self.client.force_authenticate(other)
+
+        response = self.client.get(f"/orders/{created['number']}/invoice/")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        ORDER_NOTIFICATION_EMAIL="staff@example.com",
+    )
+    def test_order_confirmation_email(self):
+        order = create_order(
+            customer=self.customer,
+            items=[{"product_id": self.product.id, "quantity": 1}],
+            shipping_address=self.address,
+            payment_method=Order.PaymentMethod.COD,
+        )
+        mail.outbox = []
+
+        send_order_confirmation(order.pk)
+
+        self.assertEqual(len(mail.outbox), 2)
+        recipients = [email.to[0] for email in mail.outbox]
+        self.assertIn("buyer@example.com", recipients)
+        self.assertIn("staff@example.com", recipients)
+        self.assertIn(order.number, mail.outbox[0].subject)
+
+
+class AdminOrderTests(APITestCase):
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Bosch")
+        self.product = Product.objects.create(
+            name="Impact Drill",
+            brand=self.brand,
+            stock=10,
+            gst_rate=Decimal("18.00"),
+        )
+        ProductPrice.objects.create(
+            product=self.product,
+            mrp=Decimal("120.00"),
+            selling_price=Decimal("100.00"),
+            discount_rate=Decimal("16.67"),
+        )
+
+        self.customer_user = User.objects.create_user(
+            username="buyer@example.com",
+            email="buyer@example.com",
+            password="x",
+        )
+        self.customer = self.customer_user.customer_profile
+        self.address = Address.objects.create(
+            customer=self.customer,
+            contact_name="Test Buyer",
+            phone="+91 99999 99999",
+            line1="12 Main Street",
+            city="Kollam",
+            state="Kerala",
+            pincode="691001",
+            is_default=True,
+        )
+        self.order = create_order(
+            customer=self.customer,
+            items=[{"product_id": self.product.id, "quantity": 1}],
+            shipping_address=self.address,
+            payment_method=Order.PaymentMethod.COD,
+        )
+
+        self.admin = User.objects.create_user(
+            username="admin",
+            email="admin@example.com",
+            password="x",
+            is_staff=True,
+        )
+        Profile.objects.filter(user=self.admin).update(role=Profile.Role.ADMIN)
+
+        self.viewer = User.objects.create_user(
+            username="viewer",
+            email="viewer@example.com",
+            password="x",
+            is_staff=True,
+        )
+
+    def test_customer_cannot_access_admin_orders(self):
+        self.client.force_authenticate(self.customer_user)
+        response = self.client.get("/orders/admin/")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_list_and_read_orders(self):
+        self.client.force_authenticate(self.admin)
+
+        listing = self.client.get("/orders/admin/")
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(listing.data["count"], 1)
+        self.assertEqual(
+            listing.data["results"][0]["customer_email"], "buyer@example.com"
+        )
+
+        detail = self.client.get(f"/orders/admin/{self.order.pk}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data["customer_name"], "Test Buyer")
+
+    def test_admin_moves_order_through_fulfillment(self):
+        self.client.force_authenticate(self.admin)
+        url = f"/orders/admin/{self.order.pk}/status/"
+
+        for target in ["packed", "shipped", "out_for_delivery", "delivered"]:
+            response = self.client.patch(
+                url, {"status": target, "note": f"Moved to {target}"}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data["status"], target)
+
+        self.order.refresh_from_db()
+        self.assertIsNotNone(self.order.delivered_at)
+
+    def test_invalid_transition_is_rejected(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.patch(
+            f"/orders/admin/{self.order.pk}/status/",
+            {"status": "delivered"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_viewer_can_read_but_not_write(self):
+        self.client.force_authenticate(self.viewer)
+
+        listing = self.client.get("/orders/admin/")
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+
+        response = self.client.patch(
+            f"/orders/admin/{self.order.pk}/status/",
+            {"status": "packed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
