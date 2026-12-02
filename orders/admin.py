@@ -5,6 +5,8 @@ from .models import (
     OrderItem,
     OrderStatusEvent,
     Payment,
+    ReturnItem,
+    ReturnRequest,
     Shipment,
     ShipmentEvent,
     StockMovement,
@@ -131,6 +133,33 @@ class StockMovementAdmin(admin.ModelAdmin):
     list_filter = ("reason", "created_at")
     search_fields = ("product__name", "reference_id", "note")
     readonly_fields = ("created_at",)
+
+
+class ReturnItemInline(admin.TabularInline):
+    model = ReturnItem
+    extra = 0
+
+
+@admin.register(ReturnRequest)
+class ReturnRequestAdmin(admin.ModelAdmin):
+    list_display = (
+        "order",
+        "customer",
+        "status",
+        "refund_amount",
+        "requested_at",
+        "resolved_at",
+    )
+    list_filter = ("status", "requested_at")
+    search_fields = ("order__number", "customer__user__email", "reason")
+    readonly_fields = ("requested_at", "created_at", "updated_at")
+    inlines = [ReturnItemInline]
+
+
+@admin.register(ReturnItem)
+class ReturnItemAdmin(admin.ModelAdmin):
+    list_display = ("return_request", "order_item", "quantity")
+    search_fields = ("return_request__order__number", "order_item__product_name")
 
 
 @admin.register(Shipment)

@@ -5,6 +5,8 @@ from .views import (
     AdminOrderListView,
     AdminOrderShipmentView,
     AdminOrderStatusView,
+    AdminReturnDetailView,
+    AdminReturnListView,
     AdminShipmentEventView,
     CheckoutOptionsView,
     CheckoutQuoteView,
@@ -12,6 +14,7 @@ from .views import (
     OrderDetailView,
     OrderInvoiceView,
     OrderListCreateView,
+    OrderReturnListCreateView,
 )
 
 urlpatterns = [
@@ -23,6 +26,16 @@ urlpatterns = [
     ),
     path("checkout/quote/", CheckoutQuoteView.as_view(), name="checkout-quote"),
     path("admin/", AdminOrderListView.as_view(), name="admin-order-list"),
+    path(
+        "admin/returns/",
+        AdminReturnListView.as_view(),
+        name="admin-return-list",
+    ),
+    path(
+        "admin/returns/<int:pk>/",
+        AdminReturnDetailView.as_view(),
+        name="admin-return-detail",
+    ),
     path(
         "admin/<int:pk>/",
         AdminOrderDetailView.as_view(),
@@ -48,6 +61,11 @@ urlpatterns = [
         "<str:number>/cancel/",
         OrderCancelView.as_view(),
         name="order-cancel",
+    ),
+    path(
+        "<str:number>/returns/",
+        OrderReturnListCreateView.as_view(),
+        name="order-returns",
     ),
     path(
         "<str:number>/invoice/",

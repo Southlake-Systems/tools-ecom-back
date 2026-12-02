@@ -301,6 +301,60 @@ class ShipmentEvent(models.Model):
         return f"{self.shipment.order.number}: {self.status}"
 
 
+class ReturnRequest(models.Model):
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        PICKUP_SCHEDULED = "pickup_scheduled", "Pickup scheduled"
+        RECEIVED = "received", "Received"
+        REFUNDED = "refunded", "Refunded"
+        CANCELLED = "cancelled", "Cancelled"
+
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="return_requests"
+    )
+    customer = models.ForeignKey(
+        CustomerProfile, on_delete=models.CASCADE, related_name="return_requests"
+    )
+    status = models.CharField(
+        max_length=30, choices=Status.choices, default=Status.REQUESTED
+    )
+    reason = models.TextField()
+    customer_note = models.TextField(blank=True)
+    admin_note = models.TextField(blank=True)
+    refund_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    requested_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.order.number} — return {self.status}"
+
+
+class ReturnItem(models.Model):
+    return_request = models.ForeignKey(
+        ReturnRequest, on_delete=models.CASCADE, related_name="items"
+    )
+    order_item = models.ForeignKey(
+        OrderItem, on_delete=models.PROTECT, related_name="return_items"
+    )
+    quantity = models.PositiveIntegerField()
+
+    class Meta:
+        unique_together = ("return_request", "order_item")
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.order_item.product_name} x {self.quantity}"
+
+
 class StockReservation(models.Model):
     class Status(models.TextChoices):
         HELD = "held", "Held"

@@ -1,6 +1,7 @@
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -12,6 +13,8 @@ from .models import (
     Order,
     OrderItem,
     OrderStatusEvent,
+    ReturnItem,
+    ReturnRequest,
     StockMovement,
     StockReservation,
 )
@@ -26,6 +29,10 @@ class InsufficientStock(Exception):
 
 class InvalidOrderState(Exception):
     """Raised when an order transition is not allowed."""
+
+
+class InvalidReturnState(Exception):
+    """Raised when a return request cannot be created or transitioned."""
 
 
 def money(value) -> Decimal:
@@ -365,6 +372,10 @@ def create_order(
     )
 
     reserve_stock(order, items)
+    if payment_method == Order.PaymentMethod.COD:
+        # COD is a confirmed sale; commit immediately so the hold cannot
+        # expire and oversell stock while the order waits for delivery.
+        commit_stock(order)
     return order
 
 
@@ -445,6 +456,200 @@ def transition_order(order, to_status, actor=None, note=""):
         actor=actor,
     )
     return order
+
+
+def _returned_quantity(order_item):
+    return (
+        ReturnItem.objects.filter(order_item=order_item)
+        .exclude(
+            return_request__status__in=[
+                ReturnRequest.Status.REJECTED,
+                ReturnRequest.Status.CANCELLED,
+            ]
+        )
+        .aggregate(total=Sum("quantity"))["total"]
+        or 0
+    )
+
+
+def returnable_items(order):
+    """Map order items to the quantity still eligible for return."""
+    result = {}
+    for item in order.items.all():
+        remaining = item.quantity - _returned_quantity(item)
+        if remaining > 0:
+            result[item] = remaining
+    return result
+
+
+def order_can_return(order):
+    if order.status != Order.Status.DELIVERED:
+        return False
+    if not order.delivered_at:
+        return False
+
+    window = timedelta(days=settings.RETURN_WINDOW_DAYS)
+    if timezone.now() > order.delivered_at + window:
+        return False
+
+    if order.return_requests.filter(
+        status__in=[
+            ReturnRequest.Status.REQUESTED,
+            ReturnRequest.Status.APPROVED,
+            ReturnRequest.Status.PICKUP_SCHEDULED,
+            ReturnRequest.Status.RECEIVED,
+        ]
+    ).exists():
+        return False
+
+    return bool(returnable_items(order))
+
+
+@transaction.atomic
+def create_return_request(order, customer, items, reason, note=""):
+    if order.customer_id != customer.pk:
+        raise ValueError("Order not found.")
+    if not order_can_return(order):
+        raise InvalidReturnState(
+            "This order is not eligible for a return right now."
+        )
+
+    order_items = {item.pk: item for item in order.items.all()}
+    requested = {}
+    for entry in items:
+        item_id = int(entry["order_item_id"])
+        quantity = int(entry["quantity"])
+        if item_id not in order_items:
+            raise ValueError("One of the selected items is not part of this order.")
+        if quantity <= 0:
+            raise ValueError("Return quantity must be greater than zero.")
+        requested[item_id] = requested.get(item_id, 0) + quantity
+
+    for item_id, quantity in requested.items():
+        available = order_items[item_id].quantity - _returned_quantity(
+            order_items[item_id]
+        )
+        if quantity > available:
+            raise InvalidReturnState(
+                f"Only {available} of {order_items[item_id].product_name} can be returned."
+            )
+
+    request_obj = ReturnRequest.objects.create(
+        order=order,
+        customer=customer,
+        reason=reason,
+        customer_note=note,
+    )
+    ReturnItem.objects.bulk_create(
+        [
+            ReturnItem(
+                return_request=request_obj,
+                order_item=order_items[item_id],
+                quantity=quantity,
+            )
+            for item_id, quantity in requested.items()
+        ]
+    )
+    return request_obj
+
+
+@transaction.atomic
+def restock_return_request(return_request):
+    items = list(
+        return_request.items.select_related("order_item", "order_item__product")
+    )
+    product_ids = {item.order_item.product_id for item in items if item.order_item.product_id}
+    products = {
+        product.pk: product
+        for product in Product.objects.select_for_update().filter(pk__in=product_ids)
+    }
+    movements = []
+
+    for return_item in items:
+        product = products.get(return_item.order_item.product_id)
+        if not product:
+            continue
+        Product.objects.filter(pk=product.pk).update(
+            stock=F("stock") + return_item.quantity
+        )
+        product.refresh_from_db(fields=["stock"])
+        movements.append(
+            StockMovement(
+                product=product,
+                delta=return_item.quantity,
+                reason=StockMovement.Reason.RETURN,
+                reference_type="return",
+                reference_id=str(return_request.pk),
+                note=f"Return received for {return_request.order.number}",
+                quantity_after=product.stock,
+            )
+        )
+
+    StockMovement.objects.bulk_create(movements)
+    return movements
+
+
+RETURN_TRANSITIONS = {
+    ReturnRequest.Status.REQUESTED: {
+        ReturnRequest.Status.APPROVED,
+        ReturnRequest.Status.REJECTED,
+        ReturnRequest.Status.CANCELLED,
+    },
+    ReturnRequest.Status.APPROVED: {
+        ReturnRequest.Status.PICKUP_SCHEDULED,
+        ReturnRequest.Status.RECEIVED,
+        ReturnRequest.Status.CANCELLED,
+    },
+    ReturnRequest.Status.PICKUP_SCHEDULED: {
+        ReturnRequest.Status.RECEIVED,
+        ReturnRequest.Status.CANCELLED,
+    },
+    ReturnRequest.Status.RECEIVED: {
+        ReturnRequest.Status.REFUNDED,
+    },
+}
+
+
+@transaction.atomic
+def transition_return_request(
+    return_request,
+    status,
+    admin_note="",
+    refund_amount=None,
+):
+    locked = ReturnRequest.objects.select_for_update().get(pk=return_request.pk)
+    allowed = RETURN_TRANSITIONS.get(locked.status, set())
+    if status not in allowed:
+        raise InvalidReturnState(
+            f"Cannot move return from {locked.status} to {status}."
+        )
+
+    if status == ReturnRequest.Status.RECEIVED:
+        restock_return_request(locked)
+
+    locked.status = status
+    if admin_note:
+        locked.admin_note = admin_note
+    if refund_amount is not None:
+        locked.refund_amount = money(refund_amount)
+
+    if status in {
+        ReturnRequest.Status.REJECTED,
+        ReturnRequest.Status.CANCELLED,
+        ReturnRequest.Status.REFUNDED,
+    }:
+        locked.resolved_at = timezone.now()
+
+    if status == ReturnRequest.Status.REFUNDED:
+        order = locked.order
+        if locked.refund_amount >= order.grand_total:
+            order.payment_status = Order.PaymentStatus.REFUNDED
+        else:
+            order.payment_status = Order.PaymentStatus.PARTIALLY_REFUNDED
+        order.save(update_fields=["payment_status", "updated_at"])
+
+    locked.save()
+    return locked
 
 
 @transaction.atomic

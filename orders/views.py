@@ -19,7 +19,7 @@ from cart.services import build_cart
 from customers.models import Address
 
 from .invoices import build_invoice_pdf
-from .models import Order, Shipment, ShipmentEvent
+from .models import Order, ReturnRequest, Shipment, ShipmentEvent
 from .serializers import (
     AdminOrderListSerializer,
     CheckoutOptionsSerializer,
@@ -28,6 +28,9 @@ from .serializers import (
     OrderDetailSerializer,
     OrderListSerializer,
     OrderStatusUpdateSerializer,
+    ReturnCreateSerializer,
+    ReturnRequestSerializer,
+    ReturnStatusUpdateSerializer,
     ShipmentEventWriteSerializer,
     ShipmentSerializer,
     ShipmentWriteSerializer,
@@ -35,11 +38,15 @@ from .serializers import (
 from .services import (
     InsufficientStock,
     InvalidOrderState,
+    InvalidReturnState,
     cancel_order,
     create_order,
+    create_return_request,
     money,
     transition_order,
+    transition_return_request,
 )
+from promotions.services import CouponError, redeem_coupon, validate_coupon
 from shipping.services import option_dict
 
 from .shipping import get_option, quote_options
@@ -66,7 +73,13 @@ def _queue_order_notifications(order_id):
         logger.exception("Could not queue order notification for %s", order_id)
 
 
-def _quote(customer, address, fulfillment_type, payment_method):
+def _quote(
+    customer,
+    address,
+    fulfillment_type,
+    payment_method,
+    coupon_code="",
+):
     cart = _cart_for(customer)
     summary = build_cart(cart)
 
@@ -81,11 +94,28 @@ def _quote(customer, address, fulfillment_type, payment_method):
         raise ValueError("Cash on delivery is not available for this pincode.")
 
     cod_fee = settings.COD_FEE if payment_method == COD else Decimal("0.00")
+    coupon = None
+    discount_total = Decimal("0.00")
+
+    if coupon_code:
+        try:
+            result = validate_coupon(
+                coupon_code, customer, summary["lines"], payment_method
+            )
+        except CouponError as exc:
+            raise ValueError(str(exc))
+        coupon = result.coupon
+        discount_total = result.discount_total
+
     grand_total = money(
-        summary["subtotal"] + summary["tax_payable"] + option.fee + cod_fee
+        summary["subtotal"]
+        + summary["tax_payable"]
+        + option.fee
+        + cod_fee
+        - discount_total
     )
 
-    return cart, summary, option, cod_fee, grand_total
+    return cart, summary, option, cod_fee, grand_total, coupon, discount_total
 
 
 class CheckoutOptionsView(APIView):
@@ -139,11 +169,12 @@ class CheckoutQuoteView(APIView):
             )
 
         try:
-            _, summary, option, cod_fee, grand_total = _quote(
+            _, summary, option, cod_fee, grand_total, coupon, discount_total = _quote(
                 request.user.customer_profile,
                 address,
                 serializer.validated_data["fulfillment_type"],
                 serializer.validated_data["payment_method"],
+                serializer.validated_data.get("coupon_code", ""),
             )
         except ValueError as exc:
             return Response(
@@ -156,7 +187,9 @@ class CheckoutQuoteView(APIView):
                 "subtotal": f"{summary['subtotal']:.2f}",
                 "tax_total": f"{summary['tax_total']:.2f}",
                 "tax_payable": f"{summary['tax_payable']:.2f}",
-                "discount_total": "0.00",
+                "discount_total": f"{discount_total:.2f}",
+                "coupon_code": coupon.code if coupon else "",
+                "coupon_description": coupon.description if coupon else "",
                 "shipping_total": f"{option.fee:.2f}",
                 "cod_fee": f"{cod_fee:.2f}",
                 "grand_total": f"{grand_total:.2f}",
@@ -212,11 +245,20 @@ class OrderListCreateView(APIView):
             )
 
         try:
-            cart, summary, option, cod_fee, _ = _quote(
+            (
+                cart,
+                summary,
+                option,
+                cod_fee,
+                _,
+                coupon,
+                discount_total,
+            ) = _quote(
                 customer,
                 address,
                 data["fulfillment_type"],
                 data["payment_method"],
+                data.get("coupon_code", ""),
             )
         except ValueError as exc:
             return Response(
@@ -238,15 +280,19 @@ class OrderListCreateView(APIView):
                     fulfillment_type=data["fulfillment_type"],
                     shipping_total=option.fee,
                     cod_fee=cod_fee,
+                    discount_total=discount_total,
+                    coupon_code=coupon.code if coupon else "",
                     customer_note=data.get("customer_note", ""),
                     idempotency_key=data["idempotency_key"],
                     actor=request.user,
                 )
+                if coupon:
+                    redeem_coupon(coupon, customer, order, discount_total)
                 cart.items.all().delete()
                 transaction.on_commit(
                     lambda order_id=order.pk: _queue_order_notifications(order_id)
                 )
-        except (InsufficientStock, ValueError) as exc:
+        except (InsufficientStock, ValueError, CouponError) as exc:
             return Response(
                 {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
             )
@@ -473,6 +519,122 @@ class AdminOrderShipmentView(APIView):
             {"shipment": ShipmentSerializer(shipment).data},
             status=status.HTTP_200_OK,
         )
+
+
+class OrderReturnListCreateView(APIView):
+    permission_classes = [IsAuthenticated, IsCustomer]
+
+    def _order(self, request, number):
+        return Order.objects.filter(
+            customer=request.user.customer_profile, number=number
+        ).first()
+
+    def get(self, request, number):
+        order = self._order(request, number)
+        if not order:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ReturnRequestSerializer(
+            order.return_requests.all(), many=True
+        )
+        return Response({"response": serializer.data})
+
+    def post(self, request, number):
+        order = self._order(request, number)
+        if not order:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ReturnCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            return_request = create_return_request(
+                order,
+                request.user.customer_profile,
+                data["items"],
+                data["reason"],
+                data.get("note", ""),
+            )
+        except (ValueError, InvalidReturnState) as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return Response(
+            ReturnRequestSerializer(return_request).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminReturnListView(APIView):
+    permission_classes = [IsAdminOrPanelReadOnly]
+
+    def get(self, request):
+        qs = (
+            ReturnRequest.objects.select_related("order", "customer__user")
+            .prefetch_related("items__order_item")
+            .order_by("-created_at")
+        )
+
+        return_status = request.query_params.get("status")
+        if return_status:
+            qs = qs.filter(status=return_status)
+
+        query = request.query_params.get("q")
+        if query:
+            qs = qs.filter(
+                Q(order__number__icontains=query)
+                | Q(customer__user__email__icontains=query)
+                | Q(order__shipping_contact_name__icontains=query)
+            )
+
+        paginator = PageNumberPagination()
+        paginator.page_size = 20
+        page = paginator.paginate_queryset(qs, request, view=self)
+        serializer = ReturnRequestSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class AdminReturnDetailView(APIView):
+    permission_classes = [IsAdminOrPanelReadOnly]
+
+    def _get(self, pk):
+        return (
+            ReturnRequest.objects.select_related("order", "customer__user")
+            .prefetch_related("items__order_item")
+            .filter(pk=pk)
+            .first()
+        )
+
+    def get(self, request, pk):
+        return_request = self._get(pk)
+        if not return_request:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(ReturnRequestSerializer(return_request).data)
+
+    def patch(self, request, pk):
+        return_request = self._get(pk)
+        if not return_request:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ReturnStatusUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            transition_return_request(
+                return_request,
+                serializer.validated_data["status"],
+                admin_note=serializer.validated_data.get("admin_note", ""),
+                refund_amount=serializer.validated_data.get("refund_amount"),
+            )
+        except InvalidReturnState as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return_request = self._get(pk)
+        return Response(ReturnRequestSerializer(return_request).data)
 
 
 class AdminShipmentEventView(APIView):

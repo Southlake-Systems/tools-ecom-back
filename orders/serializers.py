@@ -5,9 +5,12 @@ from .models import (
     OrderItem,
     OrderStatusEvent,
     Payment,
+    ReturnItem,
+    ReturnRequest,
     Shipment,
     ShipmentEvent,
 )
+from .services import order_can_return, returnable_items
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -78,6 +81,87 @@ class ShipmentSerializer(serializers.ModelSerializer):
         ]
 
 
+class ReturnItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="order_item.product_name")
+    sku = serializers.CharField(source="order_item.sku")
+    unit_price = serializers.DecimalField(
+        source="order_item.unit_price", max_digits=10, decimal_places=2
+    )
+    line_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReturnItem
+        fields = [
+            "id",
+            "order_item",
+            "product_name",
+            "sku",
+            "quantity",
+            "unit_price",
+            "line_total",
+        ]
+
+    def get_line_total(self, obj):
+        return f"{obj.order_item.unit_price * obj.quantity:.2f}"
+
+
+class ReturnRequestSerializer(serializers.ModelSerializer):
+    items = ReturnItemSerializer(many=True, read_only=True)
+    order_number = serializers.CharField(source="order.number", read_only=True)
+    customer_name = serializers.SerializerMethodField()
+    customer_email = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReturnRequest
+        fields = [
+            "id",
+            "order_number",
+            "customer_name",
+            "customer_email",
+            "status",
+            "reason",
+            "customer_note",
+            "admin_note",
+            "refund_amount",
+            "requested_at",
+            "resolved_at",
+            "items",
+        ]
+
+    def get_customer_name(self, obj):
+        return (
+            obj.order.shipping_contact_name
+            or obj.customer.full_name
+            or obj.customer.user.email
+        )
+
+    def get_customer_email(self, obj):
+        return obj.customer.user.email
+
+
+class ReturnItemWriteSerializer(serializers.Serializer):
+    order_item_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class ReturnCreateSerializer(serializers.Serializer):
+    items = ReturnItemWriteSerializer(many=True)
+    reason = serializers.CharField(max_length=1000)
+    note = serializers.CharField(
+        required=False, allow_blank=True, max_length=1000
+    )
+
+
+class ReturnStatusUpdateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=ReturnRequest.Status.choices)
+    admin_note = serializers.CharField(
+        required=False, allow_blank=True, max_length=2000
+    )
+    refund_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, min_value=0
+    )
+
+
 class OrderListSerializer(serializers.ModelSerializer):
     item_count = serializers.SerializerMethodField()
     first_item = serializers.SerializerMethodField()
@@ -121,6 +205,11 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     customer_name = serializers.SerializerMethodField()
     customer_email = serializers.SerializerMethodField()
     shipment = serializers.SerializerMethodField()
+    returns = ReturnRequestSerializer(
+        source="return_requests", many=True, read_only=True
+    )
+    can_return = serializers.SerializerMethodField()
+    returnable_items = serializers.SerializerMethodField()
     is_cancellable = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -141,6 +230,9 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             "status_events",
             "payments",
             "shipment",
+            "returns",
+            "can_return",
+            "returnable_items",
             "subtotal",
             "discount_total",
             "tax_total",
@@ -178,6 +270,21 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         except Shipment.DoesNotExist:
             return None
         return ShipmentSerializer(shipment).data
+
+    def get_can_return(self, obj):
+        return order_can_return(obj)
+
+    def get_returnable_items(self, obj):
+        return [
+            {
+                "order_item_id": item.pk,
+                "product_name": item.product_name,
+                "quantity": item.quantity,
+                "returnable_quantity": quantity,
+                "unit_price": f"{item.unit_price:.2f}",
+            }
+            for item, quantity in returnable_items(obj).items()
+        ]
 
 
 class ShipmentWriteSerializer(serializers.Serializer):
@@ -226,6 +333,9 @@ class CheckoutQuoteSerializer(CheckoutOptionsSerializer):
         choices=Order.PaymentMethod.choices,
         default=Order.PaymentMethod.COD,
     )
+    coupon_code = serializers.CharField(
+        required=False, allow_blank=True, max_length=50
+    )
 
 
 class OrderCreateSerializer(serializers.Serializer):
@@ -240,6 +350,9 @@ class OrderCreateSerializer(serializers.Serializer):
     )
     customer_note = serializers.CharField(
         required=False, allow_blank=True, max_length=1000
+    )
+    coupon_code = serializers.CharField(
+        required=False, allow_blank=True, max_length=50
     )
     idempotency_key = serializers.CharField(max_length=100)
 

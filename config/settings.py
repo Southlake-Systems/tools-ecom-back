@@ -84,6 +84,9 @@ INSTALLED_APPS = [
     'cart',
     'orders',
     'shipping',
+    'promotions',
+    'wishlist',
+    'reviews',
     'product',
     'brands',
     'homepage',
@@ -157,6 +160,7 @@ ORDER_RESERVATION_MINUTES = int(os.getenv("ORDER_RESERVATION_MINUTES", "30"))
 
 # Delivery zones, fees and ETAs are managed in the shipping app (Django admin).
 COD_FEE = Decimal(os.getenv("COD_FEE", "0"))
+RETURN_WINDOW_DAYS = int(os.getenv("RETURN_WINDOW_DAYS", "7"))
 
 # --- Store / tax invoice ---
 STORE_NAME = os.getenv("STORE_NAME", "Yessare Tools")

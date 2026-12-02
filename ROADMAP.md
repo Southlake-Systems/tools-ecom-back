@@ -180,9 +180,9 @@ Serviceable pincodes are enforced, delivery fees are calculated from real weight
 
 ---
 
-## Phase 4 — Customer experience
+## Phase 4 — Customer experience (partially implemented)
 
-Target: roughly 3–4 developer-weeks.
+Status: **Phase 4.1 implemented** — coupons, wishlist, verified reviews and returns/refunds. Abandoned-cart recovery and profile editing UI are deferred. See [PHASE4.md](./PHASE4.md).
 
 - Account area completion: profile edit, order history, tracking, returns, saved addresses (address book already shipped).
 - Wishlist for signed-in customers; guest wishlist merged on login.

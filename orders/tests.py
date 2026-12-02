@@ -13,7 +13,7 @@ from cart.models import Cart, CartItem
 from customers.models import Address
 from product.models.product import Product, ProductPrice
 
-from .models import Order, StockMovement, StockReservation
+from .models import Order, ReturnRequest, StockMovement, StockReservation
 from .services import (
     InsufficientStock,
     available_stock,
@@ -21,6 +21,7 @@ from .services import (
     create_order,
     expire_reservations,
     mark_paid,
+    transition_order,
 )
 from .tasks import send_order_confirmation
 
@@ -89,9 +90,11 @@ class OrderFoundationTests(APITestCase):
         self.assertEqual(order.shipping_pincode, "691001")
 
         reservation = order.stock_reservations.get()
-        self.assertEqual(reservation.status, StockReservation.Status.HELD)
+        self.assertEqual(reservation.status, StockReservation.Status.COMMITTED)
         self.assertEqual(reservation.quantity, 2)
+        self.product.refresh_from_db()
         self.assertEqual(available_stock(self.product), 8)
+        self.assertEqual(self.product.stock, 8)
 
     def test_order_items_are_immutable_snapshots(self):
         order = create_order(
@@ -206,6 +209,7 @@ class OrderFoundationTests(APITestCase):
             customer=self.profile,
             items=self._items(3),
             shipping_address=self.address,
+            payment_method=Order.PaymentMethod.RAZORPAY,
         )
         self.assertEqual(available_stock(self.product), 7)
 
@@ -409,7 +413,12 @@ class CheckoutFlowTests(APITestCase):
         self.assertEqual(order.items.count(), 1)
         self.assertEqual(order.items.first().product_name, "Angle Grinder")
         self.assertEqual(order.shipping_pincode, "691001")
+        self.assertEqual(
+            order.stock_reservations.get().status,
+            StockReservation.Status.COMMITTED,
+        )
         self.assertEqual(order.stock_reservations.get().quantity, 2)
+        self.product.refresh_from_db()
         self.assertEqual(available_stock(self.product), 8)
         self.assertEqual(self.cart.items.count(), 0)
 
@@ -656,6 +665,162 @@ class AdminOrderTests(APITestCase):
         response = self.client.post(
             f"/orders/admin/{self.order.pk}/shipment/",
             {"carrier": "Fake"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class ReturnTests(APITestCase):
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Bosch")
+        self.product = Product.objects.create(
+            name="Impact Drill",
+            brand=self.brand,
+            stock=10,
+            gst_rate=Decimal("18.00"),
+        )
+        ProductPrice.objects.create(
+            product=self.product,
+            mrp=Decimal("120.00"),
+            selling_price=Decimal("100.00"),
+            discount_rate=Decimal("16.67"),
+        )
+        self.user = User.objects.create_user(
+            username="buyer@example.com",
+            email="buyer@example.com",
+            password="x",
+        )
+        self.customer = self.user.customer_profile
+        self.address = Address.objects.create(
+            customer=self.customer,
+            contact_name="Test Buyer",
+            phone="+91 99999 99999",
+            line1="12 Main Street",
+            city="Kollam",
+            state="Kerala",
+            pincode="691001",
+            is_default=True,
+        )
+
+        self.admin = User.objects.create_user(
+            username="admin",
+            email="admin@example.com",
+            password="x",
+            is_staff=True,
+        )
+        Profile.objects.filter(user=self.admin).update(role=Profile.Role.ADMIN)
+        self.viewer = User.objects.create_user(
+            username="viewer",
+            email="viewer@example.com",
+            password="x",
+            is_staff=True,
+        )
+
+    def _delivered_order(self):
+        order = create_order(
+            customer=self.customer,
+            items=[{"product_id": self.product.id, "quantity": 1}],
+            shipping_address=self.address,
+            payment_method=Order.PaymentMethod.COD,
+        )
+        for target in ["packed", "shipped", "out_for_delivery", "delivered"]:
+            order = transition_order(order, target)
+        return order
+
+    def _request_return(self, order, quantity=1):
+        item = order.items.first()
+        return self.client.post(
+            f"/orders/{order.number}/returns/",
+            {
+                "items": [{"order_item_id": item.id, "quantity": quantity}],
+                "reason": "Damaged in transit",
+                "note": "Handle fell off",
+            },
+            format="json",
+        )
+
+    def test_cannot_return_before_delivery(self):
+        order = create_order(
+            customer=self.customer,
+            items=[{"product_id": self.product.id, "quantity": 1}],
+            shipping_address=self.address,
+        )
+        self.client.force_authenticate(self.user)
+        response = self._request_return(order)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_customer_can_request_return(self):
+        order = self._delivered_order()
+        self.client.force_authenticate(self.user)
+
+        detail = self.client.get(f"/orders/{order.number}/")
+        self.assertTrue(detail.data["can_return"])
+        self.assertEqual(len(detail.data["returnable_items"]), 1)
+
+        response = self._request_return(order)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], ReturnRequest.Status.REQUESTED)
+        self.assertEqual(len(response.data["items"]), 1)
+        self.assertEqual(ReturnRequest.objects.count(), 1)
+
+    def test_return_quantity_cannot_exceed_purchase(self):
+        order = self._delivered_order()
+        self.client.force_authenticate(self.user)
+        response = self._request_return(order, quantity=2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_only_one_active_return(self):
+        order = self._delivered_order()
+        self.client.force_authenticate(self.user)
+        self._request_return(order)
+        second = self._request_return(order)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_receives_and_refunds_return(self):
+        order = self._delivered_order()
+        self.client.force_authenticate(self.user)
+        created = self._request_return(order).data
+
+        self.client.force_authenticate(self.admin)
+        listing = self.client.get("/orders/admin/returns/")
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(listing.data["count"], 1)
+
+        url = f"/orders/admin/returns/{created['id']}/"
+        for target in ["approved", "pickup_scheduled", "received"]:
+            response = self.client.patch(
+                url, {"status": target}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 10)
+
+        response = self.client.patch(
+            url,
+            {"status": "refunded", "refund_amount": "150.00"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], ReturnRequest.Status.REFUNDED)
+
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, Order.PaymentStatus.REFUNDED)
+
+    def test_customer_cannot_access_admin_returns(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.get("/orders/admin/returns/")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_viewer_cannot_update_return(self):
+        order = self._delivered_order()
+        self.client.force_authenticate(self.user)
+        created = self._request_return(order).data
+
+        self.client.force_authenticate(self.viewer)
+        response = self.client.patch(
+            f"/orders/admin/returns/{created['id']}/",
+            {"status": "approved"},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
