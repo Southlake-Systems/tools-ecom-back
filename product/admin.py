@@ -10,6 +10,9 @@ from .models import (
     ProductImageVariant,
     Category,
     ProductCategory,
+    CatalogImportJob,
+    CatalogImportRow,
+    PhotoAsset,
 )
 
 
@@ -51,6 +54,7 @@ class ProductAdmin(admin.ModelAdmin):
         "id",
         "name",
         "sku",
+        "supplier_code",
         "brand",
         "stock",
         "is_active",
@@ -65,6 +69,8 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = (
         "name",
         "sku",
+        "supplier_code",
+        "catalog_key",
         "model_number",
         "hsn_code",
         "brand__name",
@@ -88,6 +94,8 @@ class ProductAdmin(admin.ModelAdmin):
                     "name",
                     "slug",
                     "sku",
+                    "supplier_code",
+                    "catalog_key",
                     "brand",
                     "description",
                     "model_number",
@@ -229,3 +237,60 @@ class ProductPriceAdmin(admin.ModelAdmin):
     search_fields = (
         "product__name",
     )
+
+
+@admin.register(CatalogImportJob)
+class CatalogImportJobAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "original_name",
+        "status",
+        "product_count",
+        "created_count",
+        "updated_count",
+        "failed_count",
+        "created_at",
+    )
+    list_filter = ("status", "source")
+    search_fields = ("original_name",)
+    readonly_fields = ("stats", "brand_summary", "unmatched_brands", "errors")
+
+
+@admin.register(CatalogImportRow)
+class CatalogImportRowAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "item_code",
+        "item_name",
+        "brand",
+        "status",
+        "quantity",
+        "rate",
+        "image_matched",
+    )
+    list_filter = ("status", "brand", "image_matched")
+    search_fields = ("item_code", "item_name", "group_key")
+    raw_id_fields = ("job", "brand", "product")
+
+
+@admin.register(PhotoAsset)
+class PhotoAssetAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "original_name",
+        "source",
+        "kind",
+        "status",
+        "page_number",
+        "assigned_product",
+        "created_at",
+    )
+    list_filter = ("source", "kind", "status")
+    search_fields = (
+        "original_name",
+        "brochure_name",
+        "folder_hint",
+        "assigned_product__name",
+        "assigned_product__supplier_code",
+    )
+    raw_id_fields = ("assigned_product", "product_image", "created_by")

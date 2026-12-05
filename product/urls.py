@@ -19,8 +19,46 @@ from .api.product_detail import ProductDetailView, ProductManageView
 from .api.category_list_create import CategoryListCreateView
 from .api.category_detail import CategoryDetailView
 from .api.category_products import CategoryProductsView
+from .api.catalog_import_views import (
+    CatalogImportCommitView,
+    CatalogImportDetailView,
+    CatalogImportImagesView,
+    CatalogImportListView,
+    CatalogImportMapBrandView,
+    CatalogImportRowDetailView,
+    CatalogImportRowsView,
+)
+from .api.photo_inbox_views import (
+    PhotoInboxAcceptView,
+    PhotoInboxAssignView,
+    PhotoInboxBrochureView,
+    PhotoInboxDeleteView,
+    PhotoInboxIgnoreView,
+    PhotoInboxListView,
+    PhotoInboxProductSearchView,
+    PhotoInboxResuggestView,
+    PhotoInboxUnassignView,
+    PhotoInboxUploadView,
+)
 
 urlpatterns = [
+    path('catalog-imports/', CatalogImportListView.as_view(), name="catalog-import-list"),
+    path('catalog-imports/<int:pk>/', CatalogImportDetailView.as_view(), name="catalog-import-detail"),
+    path('catalog-imports/<int:pk>/rows/', CatalogImportRowsView.as_view(), name="catalog-import-rows"),
+    path('catalog-imports/<int:pk>/rows/<int:row_id>/', CatalogImportRowDetailView.as_view(), name="catalog-import-row-detail"),
+    path('catalog-imports/<int:pk>/map-brand/', CatalogImportMapBrandView.as_view(), name="catalog-import-map-brand"),
+    path('catalog-imports/<int:pk>/commit/', CatalogImportCommitView.as_view(), name="catalog-import-commit"),
+    path('catalog-imports/<int:pk>/images/', CatalogImportImagesView.as_view(), name="catalog-import-images"),
+    path('photo-inbox/', PhotoInboxListView.as_view(), name="photo-inbox-list"),
+    path('photo-inbox/upload/', PhotoInboxUploadView.as_view(), name="photo-inbox-upload"),
+    path('photo-inbox/brochures/', PhotoInboxBrochureView.as_view(), name="photo-inbox-brochures"),
+    path('photo-inbox/assign/', PhotoInboxAssignView.as_view(), name="photo-inbox-assign"),
+    path('photo-inbox/accept/', PhotoInboxAcceptView.as_view(), name="photo-inbox-accept"),
+    path('photo-inbox/resuggest/', PhotoInboxResuggestView.as_view(), name="photo-inbox-resuggest"),
+    path('photo-inbox/ignore/', PhotoInboxIgnoreView.as_view(), name="photo-inbox-ignore"),
+    path('photo-inbox/unassign/', PhotoInboxUnassignView.as_view(), name="photo-inbox-unassign"),
+    path('photo-inbox/delete/', PhotoInboxDeleteView.as_view(), name="photo-inbox-delete"),
+    path('photo-inbox/products/', PhotoInboxProductSearchView.as_view(), name="photo-inbox-products"),
     path('add/', AddProduct.as_view(), name="add product"),
     path('category/', CategoryListCreateView.as_view(), name="category list create"),
     path('category/<int:category_id>/', CategoryDetailView.as_view(), name="category detail"),

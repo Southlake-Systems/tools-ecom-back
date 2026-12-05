@@ -8,9 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     DJANGO_SETTINGS_MODULE=config.settings
 
-# Runtime libs: psycopg2/pillow/pandas need these; curl for the healthcheck.
+# Runtime libs: psycopg2/pillow/pandas need these; curl for the healthcheck;
+# tesseract for OCR of scanned brochures.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq5 libjpeg62-turbo zlib1g curl \
+        libpq5 libjpeg62-turbo zlib1g curl tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 
 # uv: fast, reproducible installs from uv.lock
@@ -42,6 +43,6 @@ ENTRYPOINT ["/app/docker/entrypoint.sh"]
 CMD ["gunicorn", "config.wsgi:application", \
      "--bind", "0.0.0.0:8000", \
      "--workers", "3", \
-     "--timeout", "120", \
+     "--timeout", "300", \
      "--access-logfile", "-", \
      "--error-logfile", "-"]

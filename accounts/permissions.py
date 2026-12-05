@@ -20,6 +20,20 @@ class IsAdminOrReadOnly(BasePermission):
         )
 
 
+class IsAdminRole(BasePermission):
+    """Only panel users with the admin role (or superusers)."""
+
+    message = "You need the admin role to manage users."
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and get_role(user) == Profile.Role.ADMIN
+        )
+
+
 class IsPanelUser(BasePermission):
     """Any authenticated panel user (admin or viewer)."""
 

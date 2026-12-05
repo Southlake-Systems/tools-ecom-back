@@ -1,3 +1,5 @@
+import re
+
 from django.db import models
 from django.utils.text import slugify
 
@@ -30,4 +32,36 @@ class Brand(models.Model):
                 tail = f"-{suffix}"
                 slug = f"{base[: 120 - len(tail)]}{tail}"
             self.slug = slug
+        super().save(*args, **kwargs)
+
+
+def normalize_brand_alias(value: str) -> str:
+    """Case/punctuation-insensitive key used to match brands in item names."""
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+class BrandAlias(models.Model):
+    """Alternative spelling of a brand found in supplier item names.
+
+    Staff can map an unknown prefix (e.g. ``HIKOKI``) once in the import
+    review screen; the saved alias is then matched automatically on every
+    future import.
+    """
+
+    brand = models.ForeignKey(
+        Brand, on_delete=models.CASCADE, related_name="aliases"
+    )
+    alias = models.CharField(max_length=120)
+    normalized = models.CharField(max_length=120, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["alias"]
+        verbose_name_plural = "brand aliases"
+
+    def __str__(self):
+        return f"{self.alias} → {self.brand.name}"
+
+    def save(self, *args, **kwargs):
+        self.normalized = normalize_brand_alias(self.alias)
         super().save(*args, **kwargs)

@@ -17,6 +17,16 @@ class Product(models.Model):
     sku = models.CharField(
         max_length=64, unique=True, null=True, blank=True, db_index=True
     )
+    # Supplier / stock-report item code.  Kept separate from SKU because the
+    # supplier's code is not always a valid or unique internal SKU.
+    supplier_code = models.CharField(
+        max_length=64, blank=True, default="", db_index=True
+    )
+    # Stable import identity ("code:12345" or "name:..."), used to make
+    # re-importing the same supplier file idempotent.
+    catalog_key = models.CharField(
+        max_length=320, unique=True, null=True, blank=True, db_index=True
+    )
     slug = models.SlugField(
         max_length=320, unique=True, null=True, blank=True, db_index=True
     )
