@@ -1,5 +1,9 @@
+import json
+import tempfile
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -8,9 +12,16 @@ from brands.models import Brand
 
 from .excel.import_engine import process_row
 from .models.category import Category
-from .models.product import Product, ProductPrice
+from .models.product import Product, ProductImage, ProductPrice
 
 User = get_user_model()
+
+# 1x1 transparent GIF, enough for ImageField validation in tests.
+TINY_GIF = (
+    b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04"
+    b"\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D"
+    b"\x01\x00;"
+)
 
 
 class ProductCommerceFieldsTests(APITestCase):
@@ -302,3 +313,144 @@ class RelatedProductsTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class SingleProductAddTests(APITestCase):
+    """The admin "Add product" screen must save everything in one call."""
+
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Makita")
+        self.admin = User.objects.create_user(
+            username="warehouse",
+            email="warehouse@example.com",
+            password="x",
+            is_staff=True,
+        )
+        Profile.objects.filter(user=self.admin).update(role=Profile.Role.ADMIN)
+        self.client.force_authenticate(self.admin)
+        self.media_dir = tempfile.mkdtemp()
+
+    def add(self, payload, files=None):
+        data = {"product": json.dumps(payload)}
+        if files:
+            data.update(files)
+        return self.client.post("/product/add/", data, format="multipart")
+
+    def test_create_with_typed_category_and_defaults(self):
+        response = self.add(
+            {
+                "name": "Impact Drill 13mm",
+                "brand": self.brand.id,
+                "description": "650W impact drill",
+                "category_names": ["Power Tools"],
+                "stock": 12,
+                "price": {"mrp": "2500"},
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product = Product.objects.get(id=response.data["product_id"])
+        self.assertEqual(product.sku, response.data["sku"])
+        self.assertTrue(product.sku.startswith("YS-"))
+        self.assertEqual(product.categories.get().name, "Power Tools")
+        # Selling price falls back to MRP and the discount is derived.
+        self.assertEqual(product.price.selling_price, 2500)
+        self.assertEqual(product.price.discount_rate, 0)
+
+    def test_discount_is_calculated_when_selling_price_is_lower(self):
+        response = self.add(
+            {
+                "name": "Angle Grinder",
+                "brand": self.brand.id,
+                "price": {"mrp": "2000", "selling_price": "1500"},
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product = Product.objects.get(id=response.data["product_id"])
+        self.assertEqual(product.price.discount_rate, 25)
+
+    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+    def test_images_are_saved_in_the_same_request(self):
+        photo = SimpleUploadedFile("drill.gif", TINY_GIF, content_type="image/gif")
+
+        response = self.add(
+            {
+                "name": "Drill with picture",
+                "brand": self.brand.id,
+                "price": {"mrp": "999"},
+            },
+            files={"images": [photo]},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product = Product.objects.get(id=response.data["product_id"])
+        image = product.images.get()
+        self.assertTrue(image.is_primary)
+        self.assertEqual(product.thumbnail_id, image.id)
+        self.assertEqual(len(response.data["images"]), 1)
+
+    def test_plain_json_body_is_accepted(self):
+        response = self.client.post(
+            "/product/add/",
+            {
+                "name": "Plain JSON product",
+                "brand": self.brand.id,
+                "stock": 2,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(Product.objects.filter(name="Plain JSON product").exists())
+
+    def test_duplicate_sku_is_rejected_with_a_field_error(self):
+        Product.objects.create(
+            name="First", brand=self.brand, sku="DUPLICATE-1", stock=1
+        )
+
+        response = self.add(
+            {
+                "name": "Second",
+                "brand": self.brand.id,
+                "sku": "DUPLICATE-1",
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("sku", response.data["errors"])
+
+    def test_blank_sku_is_generated(self):
+        response = self.add(
+            {"name": "No SKU product", "brand": self.brand.id, "sku": ""}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product = Product.objects.get(id=response.data["product_id"])
+        self.assertTrue(product.sku)
+
+    def test_update_replaces_categories(self):
+        product = Product.objects.create(
+            name="Old", brand=self.brand, stock=1
+        )
+        old = Category.objects.create(name="Old Category")
+        new = Category.objects.create(name="New Category")
+        product.categories.add(old)
+
+        response = self.client.put(
+            f"/product/{product.id}/",
+            {"product": {"name": "Old", "category_ids": [new.id]}},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list(product.categories.all()), [new])
+
+    def test_category_creation_is_case_insensitive(self):
+        existing = Category.objects.create(name="Power Tools")
+
+        response = self.client.post(
+            "/product/category/", {"name": "power tools"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["category"]["id"], existing.id)
+        self.assertEqual(Category.objects.count(), 1)

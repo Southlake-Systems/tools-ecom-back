@@ -55,6 +55,7 @@ class ProductPageSerializer(serializers.ModelSerializer):
             "id",
             "slug",
             "sku",
+            "supplier_code",
             "name",
             "brand",
             "description",

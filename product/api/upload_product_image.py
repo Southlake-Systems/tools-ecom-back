@@ -18,21 +18,43 @@ class UploadProductImage(APIView):
 
     def post(self, request):
 
-        product_id = request.data.get("product_id")
-        image = request.FILES.get("images")
+        product_id = request.data.get("product_id") or request.data.get("product")
+        # Accept both field names: the product form uses "images"
+        # (multi-file) while older clients sent a single "image".
+        images = request.FILES.getlist("images") or request.FILES.getlist("image")
 
         if not product_id:
             return Response({"error": "product_id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        if not image:
+        if not images:
             return Response({"error": "images is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         product = get_object_or_404(Product, id=product_id)
 
-        product_image = ProductImage.objects.create(
-            product=product,
-            original=image
-        )
+        has_primary = product.images.filter(is_primary=True).exists()
+        next_position = product.images.count() or 0
+        created = []
+
+        for offset, image in enumerate(images):
+            is_primary = not has_primary and offset == 0
+            product_image = ProductImage.objects.create(
+                product=product,
+                original=image,
+                position=next_position + offset,
+                is_primary=is_primary,
+            )
+            if is_primary and product.thumbnail_id is None:
+                product.thumbnail = product_image
+                product.save(update_fields=["thumbnail"])
+
+            created.append(
+                {
+                    "id": product_image.id,
+                    "original": product_image.original.url,
+                    "is_primary": product_image.is_primary,
+                }
+            )
+
         try:
             process_product_images.delay(product.pk)
         except Exception:
@@ -43,8 +65,10 @@ class UploadProductImage(APIView):
         return Response(
             {
                 "message": "uploaded",
-                "id": product_image.id,
-                "original": product_image.original.url,
+                # Single-image fields kept for the existing edit screen.
+                "id": created[0]["id"],
+                "original": created[0]["original"],
+                "images": created,
             },
             status=status.HTTP_201_CREATED,
         )

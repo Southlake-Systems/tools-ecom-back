@@ -25,6 +25,22 @@ class CategoryListCreateView(APIView):
         return Response({"response": serializer.data})
 
     def post(self, request):
+        # Treat a name that only differs by case as the same category so the
+        # inline "create category" option in the product form never produces
+        # near-duplicate rows such as "Power Tools" and "power tools".
+        name = (request.data.get("name") or "").strip()
+        existing = (
+            Category.objects.filter(name__iexact=name).first() if name else None
+        )
+        if existing is not None:
+            return Response(
+                {
+                    "message": "exists",
+                    "category": CategorySerializer(existing).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
         serializer = CategorySerializer(data=request.data)
 
         if serializer.is_valid():
