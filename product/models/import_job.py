@@ -10,6 +10,9 @@ class ImportJob(models.Model):
         FAILED     = "failed",     "Failed"
 
     file          = models.FileField(upload_to="import_jobs/")
+    image_zip     = models.FileField(
+        upload_to="import_job_images/%Y/%m/", null=True, blank=True
+    )
     original_name = models.CharField(max_length=255)
     status        = models.CharField(
         max_length=20,
@@ -23,10 +26,21 @@ class ImportJob(models.Model):
     failed_count   = models.IntegerField(default=0)
     results        = models.JSONField(default=list)
     errors         = models.JSONField(default=list)
+    warnings       = models.JSONField(default=list, blank=True)
     dry_run        = models.BooleanField(default=False)
-    created_at     = models.DateTimeField(auto_now_add=True)
-    started_at     = models.DateTimeField(null=True, blank=True)
-    completed_at   = models.DateTimeField(null=True, blank=True)
+    # Set when a preview has been confirmed, so the same preview cannot be
+    # imported twice from the history table.
+    committed_job_id = models.PositiveIntegerField(null=True, blank=True)
+
+    # Photos matched from the optional image ZIP.
+    images_total     = models.PositiveIntegerField(default=0)
+    images_matched   = models.PositiveIntegerField(default=0)
+    images_attached  = models.PositiveIntegerField(default=0)
+    unmatched_images = models.JSONField(default=list, blank=True)
+
+    created_at    = models.DateTimeField(auto_now_add=True)
+    started_at    = models.DateTimeField(null=True, blank=True)
+    completed_at  = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

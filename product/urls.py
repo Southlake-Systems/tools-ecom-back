@@ -12,6 +12,7 @@ from .api.upload_product_image import UploadProductImage
 from .api.import_job_views import (
     BulkUploadV2,
     BulkUploadTemplate,
+    ImportJobCommitView,
     ImportJobListView,
     ImportJobDetailView,
 )
@@ -71,6 +72,7 @@ urlpatterns = [
     path('bulk-upload/template/', BulkUploadTemplate.as_view(), name="bulk-upload-template"),
     path('import-jobs/', ImportJobListView.as_view(), name="import-job-list"),
     path('import-jobs/<int:pk>/', ImportJobDetailView.as_view(), name="import-job-detail"),
+    path('import-jobs/<int:pk>/commit/', ImportJobCommitView.as_view(), name="import-job-commit"),
     path('search/live/', ProductLiveSearch.as_view(), name="product live search"),
     path('search/', ProductSearchView.as_view(), name="productsearch"),
     path("product-images/<int:id>/", ProductImageDetailAPIView.as_view()),
