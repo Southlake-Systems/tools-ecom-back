@@ -178,3 +178,127 @@ class StorefrontDiscoveryTests(APITestCase):
         self.assertEqual(drills["min_price"], 800.0)
         self.assertEqual(drills["product_count"], 2)
         self.assertIn("image", drills)
+
+
+class RelatedProductsTests(APITestCase):
+    """Manual curation plus automatic related-product fallback."""
+
+    def setUp(self):
+        from accounts.models import Profile
+        from django.contrib.auth import get_user_model
+        from .models.product import RelatedProduct
+
+        self.RelatedProduct = RelatedProduct
+        self.brand = Brand.objects.create(name="Makita")
+        self.other_brand = Brand.objects.create(name="Bosch")
+        self.unrelated_brand = Brand.objects.create(name="Generic")
+
+        self.drills = Category.objects.create(name="Drills", slug="drills")
+        self.accessories = Category.objects.create(
+            name="Accessories", slug="accessories"
+        )
+        self.other = Category.objects.create(name="Other", slug="other")
+
+        self.current = self.make("Current Drill", self.brand, 1000)
+        self.current.categories.add(self.drills)
+
+        self.same_brand = self.make("Makita Bit Set", self.brand, 1100)
+        self.same_brand.categories.add(self.accessories)
+
+        self.same_category = self.make("Bosch Drill", self.other_brand, 1050)
+        self.same_category.categories.add(self.drills)
+
+        self.unrelated = self.make("Garden Hose", self.unrelated_brand, 1000)
+        self.unrelated.categories.add(self.other)
+
+        User = get_user_model()
+        self.admin = User.objects.create_user(
+            username="related_admin",
+            email="related@example.com",
+            password="x",
+            is_staff=True,
+        )
+        Profile.objects.update_or_create(
+            user=self.admin, defaults={"role": Profile.Role.ADMIN}
+        )
+
+    def make(self, name, brand, price):
+        product = Product.objects.create(name=name, brand=brand, stock=5)
+        ProductPrice.objects.create(
+            product=product,
+            mrp=price,
+            selling_price=price,
+            discount_rate=0,
+        )
+        return product
+
+    def test_manual_products_come_first_in_saved_order(self):
+        self.RelatedProduct.objects.create(
+            source=self.current, product=self.unrelated, position=0
+        )
+        self.RelatedProduct.objects.create(
+            source=self.current, product=self.same_brand, position=1
+        )
+
+        response = self.client.get(
+            f"/product/{self.current.id}/related/?limit=3"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [row["id"] for row in response.data["results"]]
+        self.assertEqual(ids[:2], [self.unrelated.id, self.same_brand.id])
+        self.assertEqual(response.data["manual_count"], 2)
+
+    def test_auto_fallback_uses_brand_category_price_not_unrelated(self):
+        response = self.client.get(
+            f"/product/{self.current.id}/related/?limit=2"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = {row["id"] for row in response.data["results"]}
+
+        self.assertIn(self.same_category.id, ids)
+        self.assertIn(self.same_brand.id, ids)
+        self.assertNotIn(self.unrelated.id, ids)
+        self.assertNotIn(self.current.id, ids)
+
+    def test_manual_limit_leaves_room_for_auto(self):
+        self.RelatedProduct.objects.create(
+            source=self.current, product=self.unrelated, position=0
+        )
+        response = self.client.get(
+            f"/product/{self.current.id}/related/?limit=3"
+        )
+        ids = [row["id"] for row in response.data["results"]]
+        self.assertEqual(ids[0], self.unrelated.id)
+        self.assertEqual(len(ids), 3)
+
+    def test_staff_can_set_manual_related_order(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.put(
+            f"/product/{self.current.id}/related/manage/",
+            {"product_ids": [self.same_brand.id, self.same_category.id]},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["manual_ids"],
+            [self.same_brand.id, self.same_category.id],
+        )
+
+    def test_cannot_relate_product_to_itself(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.put(
+            f"/product/{self.current.id}/related/manage/",
+            {"product_ids": [self.current.id]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cannot_relate_unknown_product(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.put(
+            f"/product/{self.current.id}/related/manage/",
+            {"product_ids": [999999]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

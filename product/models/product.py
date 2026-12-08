@@ -160,3 +160,30 @@ class ProductImageVariant(models.Model):
         max_length=10,
         choices=QUALITY_CHOICES,
     )
+
+
+class RelatedProduct(models.Model):
+    """Staff-curated related products for a product page.
+
+    The list is ordered. Products without manual picks fall back to the
+    recommendation service in ``product/related.py``.
+    """
+
+    source = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="manual_related_links",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="related_to_links",
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        unique_together = ("source", "product")
+
+    def __str__(self):
+        return f"{self.source.name} → {self.product.name}"

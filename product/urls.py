@@ -16,6 +16,7 @@ from .api.import_job_views import (
     ImportJobDetailView,
 )
 from .api.product_detail import ProductDetailView, ProductManageView
+from .api.related_products import RelatedProductsManageView, RelatedProductsView
 from .api.category_list_create import CategoryListCreateView
 from .api.category_detail import CategoryDetailView
 from .api.category_products import CategoryProductsView
@@ -73,6 +74,16 @@ urlpatterns = [
     path('search/live/', ProductLiveSearch.as_view(), name="product live search"),
     path('search/', ProductSearchView.as_view(), name="productsearch"),
     path("product-images/<int:id>/", ProductImageDetailAPIView.as_view()),
+    path(
+        '<int:product_id>/related/',
+        RelatedProductsView.as_view(),
+        name="related-products",
+    ),
+    path(
+        '<int:product_id>/related/manage/',
+        RelatedProductsManageView.as_view(),
+        name="related-products-manage",
+    ),
     path('<int:product_id>/', ProductManageView.as_view(), name="home-page-view"),
     path('<int:product_id>/details/', ProductDetailView.as_view(), name="product-detail"),
     path('', ProductListView.as_view(), name="product list view"),
