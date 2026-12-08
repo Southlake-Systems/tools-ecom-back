@@ -38,6 +38,7 @@ PRODUCT_FIELDS = {
     "stock",
     "warranty",
     "sku",
+    "supplier_code",
     "hsn_code",
     "gst_rate",
     "price_includes_tax",
@@ -83,8 +84,14 @@ def process_row(row, row_number: int, brand_cache: dict, columns, dry_run: bool 
             brand_cache[brand_name] = brand
         brand = brand_cache[brand_name]
 
-        # Upsert product
-        existing = Product.objects.filter(name__iexact=name, brand=brand).first()
+        # Upsert product.  SKU is the stable identity: re-importing a file must
+        # update the existing row instead of trying to create a duplicate SKU.
+        sku = _clean(row.get("sku"))
+        existing = None
+        if sku:
+            existing = Product.objects.filter(sku=sku).first()
+        if existing is None:
+            existing = Product.objects.filter(name__iexact=name, brand=brand).first()
         action = "updated" if existing else "created"
 
         product_data = {"brand": brand}

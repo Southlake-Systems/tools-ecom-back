@@ -39,6 +39,26 @@ def _stem_key(filename: str) -> str:
     return _key(stem)
 
 
+def _full_stem_key(filename: str) -> str:
+    return _key(os.path.splitext(os.path.basename(filename))[0])
+
+
+def _names_for_key(files, key, all_keys):
+    """Drop files that actually belong to a different row's exact code.
+
+    A photo named ``IBLM16017_1.jpg`` is both "second photo for IBLM16017"
+    and "the photo for IBLM16017/1".  When the catalogue has both rows, the
+    exact code wins.
+    """
+    keep = []
+    for f in files:
+        full = _full_stem_key(f)
+        if full != key and full in all_keys:
+            continue
+        keep.append(f)
+    return keep
+
+
 def _natural_order(name: str):
     return [
         int(part) if part.isdigit() else part.lower()
@@ -56,10 +76,16 @@ def build_index(zf: zipfile.ZipFile) -> tuple[dict[str, list[str]], int]:
             continue
         if os.path.splitext(info.filename)[1].lower() not in IMAGE_EXTENSIONS:
             continue
-        key = _stem_key(info.filename)
-        if not key:
+        stripped = _stem_key(info.filename)
+        # Also index the full stem.  Supplier codes can legitimately end in
+        # "/2" or "-1" (e.g. IBLTD13100/2); without this, the multi-photo
+        # suffix rule would hide the real code.
+        full = _key(os.path.splitext(os.path.basename(info.filename))[0])
+        keys = {k for k in (stripped, full) if k}
+        if not keys:
             continue
-        index[key].append(info.filename)
+        for key in keys:
+            index[key].append(info.filename)
         total += 1
 
     for key in index:
@@ -81,13 +107,20 @@ def match_images(job) -> dict:
             index, total = build_index(zf)
 
     matched_keys = set()
-    rows = job.rows.all()
-    for row in rows.iterator():
-        keys = [_key(row.item_code), _key(row.item_name)]
+    rows = list(job.rows.all())
+    all_keys = set()
+    row_keys = {}
+    for row in rows:
+        keys = [k for k in (_key(row.item_code), _key(row.item_name)) if k]
+        row_keys[row.pk] = keys
+        all_keys.update(keys)
+
+    for row in rows:
         names = []
-        for key in keys:
-            if key and key in index:
-                names = index[key]
+        for key in row_keys[row.pk]:
+            if key in index:
+                names = _names_for_key(index[key], key, all_keys)
+            if names:
                 matched_keys.add(key)
                 break
 

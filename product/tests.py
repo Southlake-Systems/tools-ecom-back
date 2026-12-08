@@ -1,11 +1,13 @@
 from django.contrib.auth import get_user_model
+from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import Profile
 from brands.models import Brand
 
-from .models.product import Product
+from .excel.import_engine import process_row
+from .models.product import Product, ProductPrice
 
 User = get_user_model()
 
@@ -65,3 +67,37 @@ class ProductCommerceFieldsTests(APITestCase):
         self.assertIn("is_in_stock", data)
         self.assertIn("slug", data)
         self.assertIn("sku", data)
+
+
+class BulkImportSkuUpsertTests(TestCase):
+    """Re-importing a row must update the product that owns the SKU."""
+
+    def setUp(self):
+        self.brand = Brand.objects.create(name="iBELL")
+        self.product = Product.objects.create(
+            name="IBELL OLD NAME",
+            brand=self.brand,
+            sku="IBLAG1070",
+            stock=1,
+        )
+        ProductPrice.objects.create(
+            product=self.product, mrp=100, selling_price=100, discount_rate=0
+        )
+
+    def test_row_with_existing_sku_updates_instead_of_failing(self):
+        row = {
+            "name": "Angle Grinder 850W",
+            "brand": "iBELL",
+            "sku": "IBLAG1070",
+            "stock": 5,
+            "selling_price": 250,
+            "is_active": "TRUE",
+        }
+        result = process_row(row, 2, {}, list(row.keys()))
+
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual(Product.objects.count(), 1)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.name, "Angle Grinder 850W")
+        self.assertEqual(self.product.stock, 5)
+        self.assertEqual(self.product.price.selling_price, 250)
