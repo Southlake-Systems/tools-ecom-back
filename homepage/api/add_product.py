@@ -1,54 +1,69 @@
-from rest_framework.views import APIView
-from rest_framework.response import Response
+from django.db.models import Max
 from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import ValidationError
-from product.models.product import Product
 from rest_framework import status
-from ..models import SectionProduct,HomeSection
-from ..serializers.create_homepage_serializer import AddProductsToSectionSerializer
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from product.models.product import Product
+
+from ..models import HomeSection, SectionProduct
+from ..serializers.homepage_serializer import HomeSectionAdminSerializer
 
 
 class AddProductsToSectionView(APIView):
+    """Append products to a manual section, keeping the chosen order."""
 
     def post(self, request):
-        data = request.data
+        section = get_object_or_404(
+            HomeSection, id=request.data.get("section_id")
+        )
+        product_ids = request.data.get("product_ids", [])
 
-        section_id = data.get("section_id")
-        product_ids = data.get("product_ids", [])
-        print(section_id)
         if not isinstance(product_ids, list) or not product_ids:
-            raise ValidationError({"product_ids": "Must be a non-empty list"})
+            return Response(
+                {"product_ids": "Must be a non-empty list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        # Validate section
-        section = get_object_or_404(HomeSection, id=section_id)
-
-        # Fetch products
         products = Product.objects.filter(id__in=product_ids)
-
         found_ids = set(products.values_list("id", flat=True))
-        missing_ids = set(product_ids) - found_ids
+        missing = sorted(set(product_ids) - found_ids)
+        if missing:
+            return Response(
+                {"product_ids": f"Invalid ids: {missing}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        if missing_ids:
-            raise ValidationError({
-                "product_ids": f"Invalid IDs: {list(missing_ids)}"
-            })
-
-        # Avoid duplicates (important)
         existing = set(
             SectionProduct.objects.filter(
-                section=section,
-                product__in=products
+                section=section, product__in=products
             ).values_list("product_id", flat=True)
         )
+        next_position = (
+            SectionProduct.objects.filter(section=section).aggregate(
+                value=Max("position")
+            )["value"]
+            or 0
+        ) + 1
 
-        new_links = [
-            SectionProduct(section=section, product=product)
-            for product in products
-            if product.id not in existing
-        ]
+        new_links = []
+        for product_id in product_ids:
+            if product_id in existing:
+                continue
+            new_links.append(
+                SectionProduct(
+                    section=section,
+                    product_id=product_id,
+                    position=next_position,
+                )
+            )
+            next_position += 1
+            existing.add(product_id)
 
         SectionProduct.objects.bulk_create(new_links)
 
-        return Response({
-            "message": "Products linked to section successfully"
-    },status=200)
+        return Response(
+            HomeSectionAdminSerializer(
+                section, context={"request": request}
+            ).data
+        )

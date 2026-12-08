@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.utils import timezone
 from django.utils.text import slugify
 
 from brands.models import Brand
@@ -12,6 +13,7 @@ class Product(models.Model):
     description = models.TextField(max_length=300, blank=True, default="None", null=True)
     model_number = models.CharField(max_length=200, blank=True, default="None", null=True)
     stock = models.IntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     # Commerce fields (Phase 0)
     sku = models.CharField(

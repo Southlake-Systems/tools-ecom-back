@@ -1,16 +1,26 @@
-from rest_framework.views import APIView
-from rest_framework.response import Response
 from rest_framework import status
-from ..serializers.create_homepage_serializer import HomeSectionCreateSerializer
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import IsAdminRole
+
+from ..serializers.homepage_serializer import (
+    HomeSectionAdminSerializer,
+    HomeSectionWriteSerializer,
+)
 
 
 class CreateHomeSectionView(APIView):
+    permission_classes = [IsAdminRole]
 
     def post(self, request):
-        serializer = HomeSectionCreateSerializer(data=request.data)
-        
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        serializer = HomeSectionWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        section = serializer.save()
 
-        return Response(serializer.errors, status=400)
+        return Response(
+            HomeSectionAdminSerializer(
+                section, context={"request": request}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )

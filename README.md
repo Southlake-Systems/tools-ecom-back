@@ -59,6 +59,7 @@ CI runs the same command against a Postgres service.
 - [PHASE4.md](./PHASE4.md) — coupons, wishlist, reviews and returns
 - [STOCK_IMPORT.md](./STOCK_IMPORT.md) — staged supplier stock-report import
 - [PHOTO_INBOX.md](./PHOTO_INBOX.md) — bulk photos and brochure PDFs, no renaming
+- [HOMEPAGE.md](./HOMEPAGE.md) — homepage builder and merchandising rules
 - [ROADMAP.md](./ROADMAP.md) — multi-phase plan through v1
 - [DEPLOY.md](./DEPLOY.md) — Docker/nginx deployment
 

@@ -1,48 +1,23 @@
-from rest_framework.views import APIView
+from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
-from rest_framework import status
-from django.db import transaction
+from rest_framework.views import APIView
 
-from ..models import HomeSection, SectionProduct
-from product.models.product import Product
+from ..models import HomeSection
+from ..serializers.create_homepage_serializer import HomeSectionWriteSerializer
+from ..serializers.homepage_serializer import HomeSectionAdminSerializer
 
 
 class UpdateSection(APIView):
-
     def patch(self, request, section_id):
-        try:
-            section = HomeSection.objects.get(id=section_id)
-        except HomeSection.DoesNotExist:
-            return Response({"message": "section not found"}, status=404)
+        section = get_object_or_404(HomeSection, id=section_id)
+        serializer = HomeSectionWriteSerializer(
+            section, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
 
-        data = request.data
-
-        # --- update simple fields ---
-        if "title" in data:
-            section.title = data["title"]
-
-        if "order" in data:
-            section.order = data["order"]
-
-        if "is_active" in data:
-            section.is_active = bool(data["is_active"])
-
-        section.save()
-
-        # --- update products (if provided) ---
-        if "product_ids" in data:
-            product_ids = data["product_ids"]
-
-            with transaction.atomic():
-                # remove old mappings
-                SectionProduct.objects.filter(section=section).delete()
-
-                # bulk insert new mappings (FAST)
-                products = Product.objects.filter(id__in=product_ids)
-
-                SectionProduct.objects.bulk_create([
-                    SectionProduct(section=section, product=p)
-                    for p in products
-                ])
-
-        return Response({"message": "section updated successfully"}, status=200)
+        return Response(
+            HomeSectionAdminSerializer(
+                section, context={"request": request}
+            ).data
+        )
