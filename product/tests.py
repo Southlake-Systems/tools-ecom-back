@@ -7,6 +7,7 @@ from accounts.models import Profile
 from brands.models import Brand
 
 from .excel.import_engine import process_row
+from .models.category import Category
 from .models.product import Product, ProductPrice
 
 User = get_user_model()
@@ -101,3 +102,79 @@ class BulkImportSkuUpsertTests(TestCase):
         self.assertEqual(self.product.name, "Angle Grinder 850W")
         self.assertEqual(self.product.stock, 5)
         self.assertEqual(self.product.price.selling_price, 250)
+
+
+class StorefrontDiscoveryTests(APITestCase):
+    """Filtering, sorting and category summaries used by the storefront."""
+
+    def setUp(self):
+        self.brand = Brand.objects.create(name="Makita")
+        self.other_brand = Brand.objects.create(name="Bosch")
+        self.category = Category.objects.create(name="Drills", slug="drills")
+
+        self.cheap = Product.objects.create(
+            name="Cheap Drill", brand=self.brand, stock=3
+        )
+        self.cheap.categories.add(self.category)
+        ProductPrice.objects.create(
+            product=self.cheap, mrp=1000, selling_price=800, discount_rate=20
+        )
+
+        self.premium = Product.objects.create(
+            name="Premium Drill", brand=self.brand, stock=0
+        )
+        self.premium.categories.add(self.category)
+        ProductPrice.objects.create(
+            product=self.premium, mrp=5000, selling_price=5000, discount_rate=0
+        )
+
+        self.other = Product.objects.create(
+            name="Bosch Grinder", brand=self.other_brand, stock=6
+        )
+        ProductPrice.objects.create(
+            product=self.other, mrp=3000, selling_price=2500, discount_rate=17
+        )
+
+    def names(self, query):
+        response = self.client.get(f"/product/{query}")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [row["name"] for row in response.data["results"]]
+
+    def test_filter_by_category_slug(self):
+        self.assertEqual(
+            set(self.names("?category=drills")), {"Cheap Drill", "Premium Drill"}
+        )
+
+    def test_filter_by_brand_slug(self):
+        self.assertEqual(
+            set(self.names("?brand=makita")), {"Cheap Drill", "Premium Drill"}
+        )
+
+    def test_filter_in_stock(self):
+        self.assertEqual(
+            set(self.names("?in_stock=true")), {"Cheap Drill", "Bosch Grinder"}
+        )
+
+    def test_filter_deals(self):
+        self.assertEqual(set(self.names("?deals=true")), {"Cheap Drill", "Bosch Grinder"})
+
+    def test_price_range_and_sort(self):
+        self.assertEqual(
+            set(self.names("?min_price=1000")), {"Premium Drill", "Bosch Grinder"}
+        )
+        self.assertEqual(self.names("?sort=price_asc")[0], "Cheap Drill")
+
+    def test_product_serializer_exposes_rating_fields(self):
+        data = self.client.get("/product/?page_size=1").data["results"][0]
+        self.assertIn("rating_average", data)
+        self.assertIn("review_count", data)
+
+    def test_category_summary_has_storefront_fields(self):
+        response = self.client.get("/product/category/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        drills = next(
+            row for row in response.data["response"] if row["slug"] == "drills"
+        )
+        self.assertEqual(drills["min_price"], 800.0)
+        self.assertEqual(drills["product_count"], 2)
+        self.assertIn("image", drills)

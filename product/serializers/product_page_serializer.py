@@ -1,3 +1,4 @@
+from django.db.models import Avg, Count
 from rest_framework import serializers
 
 from ..models.product import Product, ProductPrice, ProductImage
@@ -45,6 +46,8 @@ class ProductPageSerializer(serializers.ModelSerializer):
     image = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     is_in_stock = serializers.BooleanField(read_only=True)
+    rating_average = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
@@ -66,6 +69,8 @@ class ProductPageSerializer(serializers.ModelSerializer):
             "specification",
             "image",
             "thumbnail",
+            "rating_average",
+            "review_count",
             "hsn_code",
             "gst_rate",
             "price_includes_tax",
@@ -75,6 +80,26 @@ class ProductPageSerializer(serializers.ModelSerializer):
             "height_cm",
             "low_stock_threshold",
         ]
+
+    def get_rating_average(self, obj):
+        # List views annotate this to avoid a query per product.
+        value = getattr(obj, "rating_average", None)
+        if value is not None:
+            return round(float(value), 1)
+
+        aggregate = obj.reviews.filter(is_approved=True).aggregate(
+            average=Avg("rating")
+        )
+        if aggregate["average"] is None:
+            return None
+        return round(float(aggregate["average"]), 1)
+
+    def get_review_count(self, obj):
+        value = getattr(obj, "review_count", None)
+        if value is not None:
+            return int(value)
+
+        return obj.reviews.filter(is_approved=True).count()
 
     def get_image(self, obj):
         request = self.context.get("request")

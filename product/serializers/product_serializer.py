@@ -1,3 +1,4 @@
+from django.db.models import Avg
 from rest_framework import serializers
 from ..models.product import Product, Specifications, Features, ProductPrice
 from ..models.category import Category
@@ -42,6 +43,8 @@ class ProductSerializer(serializers.ModelSerializer):
     image = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     is_in_stock = serializers.BooleanField(read_only=True)
+    rating_average = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
 
     category_ids = serializers.PrimaryKeyRelatedField(
         many=True,
@@ -72,6 +75,8 @@ class ProductSerializer(serializers.ModelSerializer):
             "price",
             "image",
             "thumbnail",
+            "rating_average",
+            "review_count",
             "hsn_code",
             "gst_rate",
             "price_includes_tax",
@@ -85,6 +90,25 @@ class ProductSerializer(serializers.ModelSerializer):
             "brand": {"required": True},
             "name": {"required": True},
         }
+
+    def get_rating_average(self, obj):
+        value = getattr(obj, "rating_average", None)
+        if value is not None:
+            return round(float(value), 1)
+
+        aggregate = obj.reviews.filter(is_approved=True).aggregate(
+            average=Avg("rating")
+        )
+        if aggregate["average"] is None:
+            return None
+        return round(float(aggregate["average"]), 1)
+
+    def get_review_count(self, obj):
+        value = getattr(obj, "review_count", None)
+        if value is not None:
+            return int(value)
+
+        return obj.reviews.filter(is_approved=True).count()
 
     def get_image(self, obj):
 
