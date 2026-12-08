@@ -36,8 +36,9 @@ def run_import_job(self, job_id: int):
         warnings: list[str] = []
 
         if summary.get("new_brands"):
+            verb = "will be created" if job.dry_run else "created"
             warnings.append(
-                "New brands created: "
+                f"New brands {verb}: "
                 + ", ".join(summary["new_brands"])
                 + ". Check the spelling if that was not intended."
             )
