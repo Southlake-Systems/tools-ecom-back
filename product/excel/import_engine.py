@@ -1,4 +1,5 @@
 import re
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
@@ -468,32 +469,38 @@ def run_import(df: pd.DataFrame, job=None, dry_run: bool = False) -> dict:
 
     total = len(df)
 
-    for position, (_, row) in enumerate(df.iterrows()):
-        row_number = position + 2  # 1-indexed + header row
-        outcome = process_row(
-            row,
-            row_number,
-            brand_cache,
-            columns,
-            dry_run=dry_run,
-            created_brands=created_brands,
-        )
+    # process_row rolls each row back to a savepoint for a dry run.  A savepoint
+    # only exists inside a transaction, so without this outer atomic block a
+    # dry run under autocommit silently kept every row it created.
+    run_context = transaction.atomic() if dry_run else nullcontext()
 
-        if outcome["status"] == "created":
-            created += 1
-            results.append(outcome)
-        elif outcome["status"] == "updated":
-            updated += 1
-            results.append(outcome)
-        else:
-            failed += 1
-            errors.append({"row": outcome["row"], "error": outcome["error"]})
-
-        # Update job progress every 10 rows
-        if job is not None and (position + 1) % 10 == 0:
-            ImportJob.objects.filter(pk=job.pk).update(
-                rows_processed=position + 1
+    with run_context:
+        for position, (_, row) in enumerate(df.iterrows()):
+            row_number = position + 2  # 1-indexed + header row
+            outcome = process_row(
+                row,
+                row_number,
+                brand_cache,
+                columns,
+                dry_run=dry_run,
+                created_brands=created_brands,
             )
+
+            if outcome["status"] == "created":
+                created += 1
+                results.append(outcome)
+            elif outcome["status"] == "updated":
+                updated += 1
+                results.append(outcome)
+            else:
+                failed += 1
+                errors.append({"row": outcome["row"], "error": outcome["error"]})
+
+            # Update job progress every 10 rows
+            if job is not None and (position + 1) % 10 == 0:
+                ImportJob.objects.filter(pk=job.pk).update(
+                    rows_processed=position + 1
+                )
 
     if job is not None:
         ImportJob.objects.filter(pk=job.pk).update(rows_processed=total)
